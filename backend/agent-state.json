@@ -1,0 +1,37 @@
+[
+  {
+    "id": "commander",
+    "name": "指挥官",
+    "state": "idle",
+    "detail": "待命中",
+    "updated_at": ""
+  },
+  {
+    "id": "worker-1",
+    "name": "编码员-1",
+    "state": "writing",
+    "detail": "训练 exp-003",
+    "updated_at": ""
+  },
+  {
+    "id": "worker-2",
+    "name": "编码员-2",
+    "state": "researching",
+    "detail": "查阅论文",
+    "updated_at": ""
+  },
+  {
+    "id": "watchdog",
+    "name": "监工",
+    "state": "executing",
+    "detail": "巡检中",
+    "updated_at": ""
+  },
+  {
+    "id": "worker-3",
+    "name": "编码员-3",
+    "state": "error",
+    "detail": "OOM on Srv-2",
+    "updated_at": ""
+  }
+]

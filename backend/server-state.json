@@ -1,0 +1,309 @@
+{
+  "servers": [
+    {
+      "id": "srv-1",
+      "name": "Srv-1",
+      "gpu_model": "A5000",
+      "status": "normal",
+      "gpus": [
+        {
+          "index": 0,
+          "util": 60,
+          "mem_used": 16000,
+          "mem_total": 24576,
+          "temp": 68,
+          "process": "exp-000"
+        },
+        {
+          "index": 1,
+          "util": 65,
+          "mem_used": 17000,
+          "mem_total": 24576,
+          "temp": 70,
+          "process": "exp-001"
+        },
+        {
+          "index": 2,
+          "util": 70,
+          "mem_used": 18000,
+          "mem_total": 24576,
+          "temp": 72,
+          "process": "exp-002"
+        },
+        {
+          "index": 3,
+          "util": 75,
+          "mem_used": 19000,
+          "mem_total": 24576,
+          "temp": 74,
+          "process": "exp-003"
+        },
+        {
+          "index": 4,
+          "util": 80,
+          "mem_used": 20000,
+          "mem_total": 24576,
+          "temp": 76,
+          "process": "exp-004"
+        },
+        {
+          "index": 5,
+          "util": 85,
+          "mem_used": 21000,
+          "mem_total": 24576,
+          "temp": 78,
+          "process": "exp-005"
+        },
+        {
+          "index": 6,
+          "util": 90,
+          "mem_used": 22000,
+          "mem_total": 24576,
+          "temp": 80,
+          "process": "exp-006"
+        },
+        {
+          "index": 7,
+          "util": 95,
+          "mem_used": 23000,
+          "mem_total": 24576,
+          "temp": 82,
+          "process": "exp-007"
+        }
+      ]
+    },
+    {
+      "id": "srv-2",
+      "name": "Srv-2",
+      "gpu_model": "A5000",
+      "status": "normal",
+      "gpus": [
+        {
+          "index": 0,
+          "util": 30,
+          "mem_used": 8000,
+          "mem_total": 24576,
+          "temp": 62,
+          "process": "exp-008"
+        },
+        {
+          "index": 1,
+          "util": 38,
+          "mem_used": 10000,
+          "mem_total": 24576,
+          "temp": 64,
+          "process": "exp-009"
+        },
+        {
+          "index": 2,
+          "util": 46,
+          "mem_used": 12000,
+          "mem_total": 24576,
+          "temp": 66,
+          "process": "exp-010"
+        },
+        {
+          "index": 3,
+          "util": 54,
+          "mem_used": 14000,
+          "mem_total": 24576,
+          "temp": 68,
+          "process": "exp-011"
+        },
+        {
+          "index": 4,
+          "util": 62,
+          "mem_used": 16000,
+          "mem_total": 24576,
+          "temp": 70,
+          "process": "exp-012"
+        },
+        {
+          "index": 5,
+          "util": 70,
+          "mem_used": 18000,
+          "mem_total": 24576,
+          "temp": 72,
+          "process": "exp-013"
+        },
+        {
+          "index": 6,
+          "util": 78,
+          "mem_used": 20000,
+          "mem_total": 24576,
+          "temp": 74,
+          "process": "exp-014"
+        },
+        {
+          "index": 7,
+          "util": 86,
+          "mem_used": 22000,
+          "mem_total": 24576,
+          "temp": 76,
+          "process": "exp-015"
+        }
+      ]
+    },
+    {
+      "id": "srv-3",
+      "name": "Srv-3",
+      "gpu_model": "A6000",
+      "status": "normal",
+      "gpus": [
+        {
+          "index": 0,
+          "util": 70,
+          "mem_used": 30000,
+          "mem_total": 49152,
+          "temp": 70,
+          "process": "exp-016"
+        },
+        {
+          "index": 1,
+          "util": 73,
+          "mem_used": 32000,
+          "mem_total": 49152,
+          "temp": 71,
+          "process": "exp-017"
+        },
+        {
+          "index": 2,
+          "util": 76,
+          "mem_used": 34000,
+          "mem_total": 49152,
+          "temp": 72,
+          "process": "exp-018"
+        },
+        {
+          "index": 3,
+          "util": 79,
+          "mem_used": 36000,
+          "mem_total": 49152,
+          "temp": 73,
+          "process": "exp-019"
+        },
+        {
+          "index": 4,
+          "util": 82,
+          "mem_used": 38000,
+          "mem_total": 49152,
+          "temp": 74,
+          "process": "exp-020"
+        },
+        {
+          "index": 5,
+          "util": 85,
+          "mem_used": 40000,
+          "mem_total": 49152,
+          "temp": 75,
+          "process": "exp-021"
+        },
+        {
+          "index": 6,
+          "util": 88,
+          "mem_used": 42000,
+          "mem_total": 49152,
+          "temp": 76,
+          "process": "exp-022"
+        },
+        {
+          "index": 7,
+          "util": 91,
+          "mem_used": 44000,
+          "mem_total": 49152,
+          "temp": 77,
+          "process": "exp-023"
+        }
+      ]
+    },
+    {
+      "id": "srv-4",
+      "name": "Srv-4",
+      "gpu_model": "PRO 6000",
+      "status": "normal",
+      "gpus": [
+        {
+          "index": 0,
+          "util": 80,
+          "mem_used": 35000,
+          "mem_total": 49152,
+          "temp": 66,
+          "process": "exp-024"
+        },
+        {
+          "index": 1,
+          "util": 85,
+          "mem_used": 38000,
+          "mem_total": 49152,
+          "temp": 69,
+          "process": "exp-025"
+        },
+        {
+          "index": 2,
+          "util": 90,
+          "mem_used": 41000,
+          "mem_total": 49152,
+          "temp": 72,
+          "process": "exp-026"
+        },
+        {
+          "index": 3,
+          "util": 95,
+          "mem_used": 44000,
+          "mem_total": 49152,
+          "temp": 75,
+          "process": "exp-027"
+        }
+      ]
+    },
+    {
+      "id": "hpc",
+      "name": "HPC",
+      "gpu_model": "H200",
+      "status": "normal",
+      "gpus": [
+        {
+          "index": 0,
+          "util": 90,
+          "mem_used": 100000,
+          "mem_total": 141120,
+          "temp": 60,
+          "process": "exp-010"
+        },
+        {
+          "index": 1,
+          "util": 91,
+          "mem_used": 105000,
+          "mem_total": 141120,
+          "temp": 62,
+          "process": "exp-010"
+        },
+        {
+          "index": 2,
+          "util": 92,
+          "mem_used": 110000,
+          "mem_total": 141120,
+          "temp": 64,
+          "process": "exp-010"
+        },
+        {
+          "index": 3,
+          "util": 93,
+          "mem_used": 115000,
+          "mem_total": 141120,
+          "temp": 66,
+          "process": "exp-010"
+        }
+      ],
+      "jobs": [
+        {
+          "job_id": "18234",
+          "name": "exp-010",
+          "runtime": "6h",
+          "wall_time": "24h"
+        }
+      ]
+    }
+  ],
+  "updated_at": ""
+}
