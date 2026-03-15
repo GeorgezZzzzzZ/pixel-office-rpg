@@ -72,8 +72,8 @@ class MainScene extends Phaser.Scene {
       this.load.image(`off_${key}`, `${oBase}/Modern_Office_Singles_48x48_${num}.png`);
     }
 
-    // Room builder tileset (for floor/wall tiles)
-    this.load.image('room_tileset', 'assets/office/1_Room_Builder_Office/Room_Builder_Office_48x48.png');
+    // Floor background
+    this.load.image('floor_bg', 'assets/floor_bg.png');
   }
 
   create() {
@@ -126,6 +126,7 @@ class MainScene extends Phaser.Scene {
   //  Draw Room
   // ═══════════════════════════════════════════════════════════
   drawRoom(roomId, fromDir) {
+    this.hideGPUDetail();
     this.groundLayer.removeAll(true);
     this.wallLayer.removeAll(true);
     // Clear mainLayer except player
@@ -141,24 +142,16 @@ class MainScene extends Phaser.Scene {
     this.colliders = [];
 
     // ─── Ground ───
-    // Grass/floor base
     const ground = this.add.graphics();
     ground.fillStyle(room.groundColor);
     ground.fillRoundedRect(ROOM_X, ROOM_Y, ROOM_W, ROOM_H, 12);
-
-    // Subtle texture: scattered dots
     ground.fillStyle(0x000000, 0.04);
     for (let i = 0; i < 60; i++) {
-      const dx = ROOM_X + 20 + Math.random() * (ROOM_W - 40);
-      const dy = ROOM_Y + 20 + Math.random() * (ROOM_H - 40);
-      ground.fillCircle(dx, dy, 2 + Math.random() * 3);
+      ground.fillCircle(ROOM_X + 20 + Math.random() * (ROOM_W - 40), ROOM_Y + 20 + Math.random() * (ROOM_H - 40), 2 + Math.random() * 3);
     }
-    // Lighter patches
     ground.fillStyle(0xffffff, 0.05);
     for (let i = 0; i < 20; i++) {
-      const dx = ROOM_X + 30 + Math.random() * (ROOM_W - 60);
-      const dy = ROOM_Y + 30 + Math.random() * (ROOM_H - 60);
-      ground.fillCircle(dx, dy, 8 + Math.random() * 15);
+      ground.fillCircle(ROOM_X + 30 + Math.random() * (ROOM_W - 60), ROOM_Y + 30 + Math.random() * (ROOM_H - 60), 8 + Math.random() * 15);
     }
     this.groundLayer.add(ground);
 
@@ -277,6 +270,7 @@ class MainScene extends Phaser.Scene {
 
         // NPC: wise character in top-left
         this.placeWiseNPC(ROOM_X + 100, ROOM_Y + 140);
+        this.drawGPUWall();
         break;
       }
     }
@@ -337,6 +331,394 @@ class MainScene extends Phaser.Scene {
       this.hideWiseDialogue();
       this.wiseDialogueShown = false;
     }
+  }
+
+  // ═══════════════════════════════════════════════════════════
+  //  GPU Wall — right side of lobby
+  // ═══════════════════════════════════════════════════════════
+  drawGPUWall() {
+    this.gpuWall = {};
+    const CELL = 7;            // cell pixel size
+    const GAP = 0;             // no gap — cells touch, border creates separation
+    const STEP = CELL + GAP;   // 7px per cell
+    const COLS = 13;           // [frame, mem×5, sep, utl×5, frame]
+    const BORDER = 0x1a1a1a;
+    const FRAME = 0x3a3a3a;
+    const EMPTY = 0x444444;
+
+    const cfgs = [
+      { id: 'srv-1', label: 'Srv-1 (A5000)', n: 8 },
+      { id: 'srv-2', label: 'Srv-2 (A6000)', n: 8 },
+      { id: 'srv-3', label: 'Srv-3 (PRO6000)', n: 4 },
+    ];
+    const gridW = COLS * STEP - GAP;    // 103px
+    const wallX = 800 - gridW / 2;      // centered at x=800
+    let curY = 180;
+
+    // Pre-calculate total height for cabinet decoration
+    let totalH = 0;
+    for (const cfg of cfgs) {
+      totalH += (cfg.n + 2) * STEP - GAP + 42;
+    }
+    totalH -= 42; // last grid has no trailing gap
+    this.drawGPUWallCabinet(wallX, curY, gridW, totalH, cfgs);
+
+    for (const cfg of cfgs) {
+      const rows = cfg.n + 2;           // +2 for top/bottom frame rows
+      const gridH = rows * STEP - GAP;
+      const entry = { gpuRows: [] };
+
+      // ── Label (line 1) + stats (line 2) stacked above grid ──
+      entry.statsText = this.add.text(wallX, curY - 4, '', {
+        fontSize: '10px', color: '#aaaaaa', fontFamily: 'monospace',
+        backgroundColor: '#000000aa', padding: { x: 4, y: 2 }
+      }).setOrigin(0, 1);
+      entry.statsText.sortY = -99999;
+      this.mainLayer.add(entry.statsText);
+
+      entry.nameLabel = this.add.text(wallX, curY - 18, cfg.label, {
+        fontSize: '10px', color: '#ffffff', fontFamily: 'monospace',
+        backgroundColor: '#000000aa', padding: { x: 4, y: 2 }
+      }).setOrigin(0, 1);
+      entry.nameLabel.sortY = -99999;
+      this.mainLayer.add(entry.nameLabel);
+
+      // ── Static grid: borders + frame cells ──
+      const gfx = this.add.graphics();
+      gfx.sortY = curY + gridH;
+      for (let r = 0; r < rows; r++) {
+        for (let c = 0; c < COLS; c++) {
+          const cx = wallX + c * STEP;
+          const cy = curY + r * STEP;
+          const isFrame = (r === 0 || r === rows - 1 || c === 0 || c === 6 || c === 12);
+          // 1px border + fill
+          gfx.fillStyle(BORDER);
+          gfx.fillRect(cx, cy, CELL, CELL);
+          gfx.fillStyle(isFrame ? FRAME : EMPTY);
+          gfx.fillRect(cx + 1, cy + 1, CELL - 2, CELL - 2);
+        }
+      }
+      this.mainLayer.add(gfx);
+      this.depthObjects.push(gfx);
+
+      // ── Dynamic data cells (Rectangle game objects) ──
+      for (let r = 1; r <= cfg.n; r++) {
+        const rowCells = { mem: [], utl: [] };
+        for (const c of [1, 2, 3, 4, 5, 7, 8, 9, 10, 11]) {
+          const cx = wallX + c * STEP + 1;      // +1 to sit inside border
+          const cy = curY + r * STEP + 1;
+          const rect = this.add.rectangle(
+            cx + (CELL - 2) / 2, cy + (CELL - 2) / 2,
+            CELL - 2, CELL - 2, EMPTY
+          );
+          rect.sortY = curY + gridH;
+          this.mainLayer.add(rect);
+          if (c <= 5) rowCells.mem.push(rect);
+          else rowCells.utl.push(rect);
+        }
+        entry.gpuRows.push(rowCells);
+      }
+
+      // ── LED next to label ──
+      entry.led = this.add.circle(wallX - 8, curY + 4, 3, 0x4caf50);
+      entry.led.sortY = -99999;
+      this.mainLayer.add(entry.led);
+      this.tweens.add({ targets: entry.led, alpha: { from: 1, to: 0.3 }, duration: 800, yoyo: true, repeat: -1 });
+
+      // ── Collision box (lower half of grid) ──
+      const collH = gridH * 0.5;
+      this.colliders.push({ x: wallX - 2, y: curY + gridH - collH - 2, w: gridW + 4, h: collH + 4 });
+
+      // ── Store for interaction ──
+      entry.x = wallX + gridW / 2;
+      entry.y = curY + gridH / 2;
+      entry._tempTween = null;
+      this.gpuWall[cfg.id] = entry;
+
+      curY += gridH + 42;   // gap between racks (room for 2-line label)
+    }
+
+    this.time.addEvent({ delay: 300, callback: () => this.flickerGPUCells(), loop: true });
+    this.time.addEvent({
+      delay: 200,
+      callback: () => {
+        if (!this._cabinetNetDots) return;
+        for (const dot of this._cabinetNetDots) {
+          dot.setFillStyle(Math.random() < 0.2 ? 0x4fc3f7 : 0x333333);
+        }
+      },
+      loop: true,
+    });
+    this.updateGPUWall();
+  }
+
+  // ─── GPU Wall cabinet decoration (static frame) ───
+  drawGPUWallCabinet(wallX, startY, gridW, totalH, cfgs) {
+    const STEP = 7;
+    const PAD = 16;
+    const cabX = wallX - PAD;
+    const cabY = startY - 32;
+    const cabW = gridW + PAD * 2;
+    const cabH = totalH + 32 + 20;
+    const gfx = this.add.graphics();
+    gfx.sortY = -199999;
+
+    // 1. Backplate
+    gfx.fillStyle(0x1c1f26);
+    gfx.fillRect(cabX, cabY, cabW, cabH);
+    gfx.lineStyle(2, 0x3a3e48);
+    gfx.strokeRect(cabX, cabY, cabW, cabH);
+
+    // Corner screws (3×3)
+    for (const [sx, sy] of [
+      [cabX + 4, cabY + 4], [cabX + cabW - 7, cabY + 4],
+      [cabX + 4, cabY + cabH - 7], [cabX + cabW - 7, cabY + cabH - 7],
+    ]) {
+      gfx.fillStyle(0x666666);
+      gfx.fillRect(sx, sy, 3, 3);
+      gfx.fillStyle(0x888888);
+      gfx.fillRect(sx + 1, sy + 1, 1, 1);
+    }
+
+    // 2. Side Rails
+    const railW = 3;
+    gfx.fillStyle(0x4a4e58);
+    gfx.fillRect(cabX + 1, cabY, railW, cabH);
+    gfx.fillRect(cabX + cabW - railW - 1, cabY, railW, cabH);
+    gfx.fillStyle(0x5a5e68);
+    gfx.fillRect(cabX + 1 + railW, cabY, 1, cabH);
+    gfx.fillRect(cabX + cabW - railW - 2, cabY, 1, cabH);
+
+    // Rail screw dots every ~35px
+    for (let y = cabY + 10; y < cabY + cabH - 5; y += 35) {
+      gfx.fillStyle(0x777777);
+      gfx.fillRect(cabX + 2, y, 2, 2);
+      gfx.fillRect(cabX + cabW - 4, y, 2, 2);
+    }
+
+    // 3. Rack Mount Ears
+    let earY = startY;
+    for (const cfg of cfgs) {
+      const gridH = (cfg.n + 2) * STEP;
+      gfx.fillStyle(0x4a4e58);
+      gfx.fillRect(cabX + railW + 1, earY, 6, 1);
+      gfx.fillRect(cabX + cabW - railW - 7, earY, 6, 1);
+      gfx.fillRect(cabX + railW + 1, earY + gridH - 1, 6, 1);
+      gfx.fillRect(cabX + cabW - railW - 7, earY + gridH - 1, 6, 1);
+      earY += gridH + 42;
+    }
+
+    // 4. Dividers between grids (dashed lines)
+    gfx.fillStyle(0x333640);
+    earY = startY;
+    for (let i = 0; i < cfgs.length - 1; i++) {
+      const gridH = (cfgs[i].n + 2) * STEP;
+      earY += gridH;
+      const divY = earY + 21;
+      for (let dx = cabX + PAD; dx < cabX + cabW - PAD; dx += 6) {
+        gfx.fillRect(dx, divY, 3, 1);
+      }
+      earY += 42;
+    }
+
+    // 5. Header Bar
+    const headerH = 14;
+    gfx.fillStyle(0x252830);
+    gfx.fillRect(cabX, cabY, cabW, headerH);
+    gfx.fillStyle(0x4fc3f7);
+    gfx.fillRect(cabX, cabY + headerH - 1, cabW, 1);
+
+    const headerText = this.add.text(cabX + cabW / 2, cabY + headerH / 2, 'GPU CLUSTER', {
+      fontSize: '8px', color: '#5588aa', fontFamily: 'monospace',
+    }).setOrigin(0.5, 0.5);
+    headerText.sortY = -199999;
+    this.mainLayer.add(headerText);
+    this.depthObjects.push(headerText);
+
+    // 6. Bottom Panel
+    const botH = 12;
+    const botY = cabY + cabH - botH;
+    gfx.fillStyle(0x252830);
+    gfx.fillRect(cabX, botY, cabW, botH);
+
+    // Vent pattern (left half)
+    for (let vx = cabX + 6; vx < cabX + cabW / 2; vx += 4) {
+      for (let vy = botY + 2; vy < botY + botH - 2; vy += 4) {
+        gfx.fillStyle(0x2a2d35);
+        gfx.fillRect(vx, vy, 2, 2);
+      }
+    }
+
+    // Power LEDs — green (static) + amber (blinking)
+    gfx.fillStyle(0x4caf50);
+    gfx.fillCircle(cabX + cabW - 18, botY + botH / 2, 2);
+
+    const amberLed = this.add.circle(cabX + cabW - 10, botY + botH / 2, 2, 0xffa726);
+    amberLed.sortY = -199999;
+    this.mainLayer.add(amberLed);
+    this.depthObjects.push(amberLed);
+    this.tweens.add({ targets: amberLed, alpha: { from: 1, to: 0.2 }, duration: 1500, yoyo: true, repeat: -1 });
+
+    // 7. Network Activity Strip (below cabinet)
+    const netY = cabY + cabH + 6;
+    const netDots = [];
+    const dotSpacing = 8;
+    const dotsStartX = cabX + (cabW - 8 * dotSpacing) / 2;
+    for (let i = 0; i < 8; i++) {
+      const dot = this.add.circle(dotsStartX + i * dotSpacing + 1, netY, 1.5, 0x333333);
+      dot.sortY = -199999;
+      this.mainLayer.add(dot);
+      this.depthObjects.push(dot);
+      netDots.push(dot);
+    }
+    this._cabinetNetDots = netDots;
+
+    this.mainLayer.add(gfx);
+    this.depthObjects.push(gfx);
+  }
+
+  updateGPUWall() {
+    if (!this.gpuWall) return;
+    const servers = this.serverData.servers || [];
+    const EMPTY = 0x444444;
+    // nvitop-style: entire bar is ONE color based on severity
+    const barColor = (pct) => pct >= 80 ? 0xef5350 : pct >= 60 ? 0xffa726 : pct >= 40 ? 0xfdd835 : 0x4caf50;
+
+    for (const srv of servers) {
+      const entry = this.gpuWall[srv.id];
+      if (!entry) continue;
+      const gpus = srv.gpus || [];
+
+      for (let i = 0; i < entry.gpuRows.length && i < gpus.length; i++) {
+        const gpu = gpus[i];
+        const row = entry.gpuRows[i];
+
+        // Memory bar: uniform color, length = percentage
+        const memPct = gpu.mem_used / gpu.mem_total * 100;
+        const memLit = Math.min(5, Math.ceil(memPct / 20));
+        const memC = barColor(memPct);
+        for (let c = 0; c < 5; c++) {
+          row.mem[c].setFillStyle(c < memLit ? memC : EMPTY);
+        }
+
+        // Utilization bar: uniform color, length = percentage
+        const utlLit = Math.min(5, Math.ceil(gpu.util / 20));
+        const utlC = barColor(gpu.util);
+        for (let c = 0; c < 5; c++) {
+          row.utl[c].setFillStyle(c < utlLit ? utlC : EMPTY);
+        }
+      }
+
+      // Stats: temp + ping → right of label
+      const n = gpus.length;
+      if (n > 0) {
+        const avgTemp = Math.round(gpus.reduce((s, g) => s + g.temp, 0) / n);
+        const ping = srv.ping != null ? srv.ping : '--';
+        const tempColor = avgTemp >= 80 ? '#ef5350' : avgTemp >= 70 ? '#ffd54f' : '#4caf50';
+        entry.statsText.setText(`${avgTemp}\u00B0C ${ping}ms`);
+        entry.statsText.setColor(tempColor);
+        if (avgTemp >= 80 && !entry._tempTween) {
+          entry._tempTween = this.tweens.add({ targets: entry.statsText, alpha: { from: 1, to: 0.3 }, duration: 500, yoyo: true, repeat: -1 });
+        } else if (avgTemp < 80 && entry._tempTween) {
+          entry._tempTween.stop();
+          entry.statsText.setAlpha(1);
+          entry._tempTween = null;
+        }
+      }
+
+      // LED
+      const ledColors = { normal: 0x4caf50, busy: 0xffd54f, error: 0xef5350, offline: 0x666666 };
+      entry.led.setFillStyle(ledColors[srv.status] || 0x4caf50);
+    }
+    this.refreshGPUDetail();
+  }
+
+  flickerGPUCells() {
+    if (!this.gpuWall || this.currentRoom !== 'lobby') return;
+    for (const entry of Object.values(this.gpuWall)) {
+      for (const row of entry.gpuRows) {
+        for (const cell of [...row.mem, ...row.utl]) {
+          if (cell.fillColor !== 0x444444 && Math.random() < 0.08) {
+            this.tweens.add({ targets: cell, alpha: { from: 0.5, to: 1 }, duration: 150 });
+          }
+        }
+      }
+    }
+  }
+
+  // ─── GPU detail panel (proximity-triggered) ───
+  updateGPUWallProximity(px, py) {
+    if (!this.gpuWall || this.currentRoom !== 'lobby') {
+      this.hideGPUDetail();
+      return;
+    }
+    let closest = null;
+    let closestDist = 60;
+    for (const [id, entry] of Object.entries(this.gpuWall)) {
+      const d = Phaser.Math.Distance.Between(px, py, entry.x, entry.y);
+      if (d < closestDist) { closestDist = d; closest = id; }
+    }
+    if (closest && closest !== this._gpuDetailId) {
+      this.showGPUDetail(closest);
+    } else if (!closest && this._gpuDetailId) {
+      this.hideGPUDetail();
+    }
+  }
+
+  showGPUDetail(serverId) {
+    this.hideGPUDetail();
+    this._gpuDetailId = serverId;
+    this.refreshGPUDetail();
+  }
+
+  refreshGPUDetail() {
+    if (!this._gpuDetailId) return;
+    const entry = this.gpuWall[this._gpuDetailId];
+    const srv = (this.serverData.servers || []).find(s => s.id === this._gpuDetailId);
+    if (!entry || !srv) return;
+
+    const gpus = srv.gpus || [];
+    const lines = gpus.map(g => {
+      const memG = `${Math.round(g.mem_used / 1024)}/${Math.round(g.mem_total / 1024)}G`;
+      return `#${String(g.index).padStart(2)} ${String(g.util).padStart(3)}% ${memG.padStart(8)} ${g.temp}\u00B0C`;
+    });
+    const content = lines.join('\n');
+
+    // If text already exists, just update content
+    if (this._gpuDetailText) {
+      this._gpuDetailText.setText(content);
+      return;
+    }
+
+    // Create new panel
+    const padX = 8, padY = 6;
+    const text = this.add.text(0, 0, content, {
+      fontSize: '9px', color: '#88ccff', fontFamily: 'monospace', lineSpacing: 3
+    }).setDepth(201);
+    const bgW = text.width + padX * 2;
+    const bgH = text.height + padY * 2;
+    const bx = entry.x - 48 - bgW;
+    const by = entry.y - bgH / 2;
+
+    const bg = this.add.graphics().setDepth(200);
+    bg.fillStyle(0x0d1117, 0.92);
+    bg.fillRoundedRect(bx, by, bgW, bgH, 6);
+    bg.lineStyle(1, 0x4fc3f7, 0.5);
+    bg.strokeRoundedRect(bx, by, bgW, bgH, 6);
+
+    text.setPosition(bx + padX, by + padY);
+
+    this._gpuDetailGroup = [bg, text];
+    this._gpuDetailText = text;
+  }
+
+  hideGPUDetail() {
+    if (this._gpuDetailGroup) {
+      this._gpuDetailGroup.forEach(o => o.destroy());
+      this._gpuDetailGroup = null;
+    }
+    this._gpuDetailId = null;
+    this._gpuDetailText = null;
   }
 
   addChatBubble(who, text) {
@@ -788,42 +1170,51 @@ class MainScene extends Phaser.Scene {
     overlay.setInteractive();
     this.infoPanel.add(overlay);
 
-    const panelW = 340, panelH = 240;
+    let content = '';
+    let fontSize = '12px';
+    let fontColor = '#ffffff';
+    let panelW = 340, panelH = 240;
+
+    if (data.type === 'agent') {
+      const a = data.info;
+      content = `${a.name || a.id}\n\n\u72B6\u6001: ${a.state}\n\u8BE6\u60C5: ${a.detail || '-'}\n\u66F4\u65B0: ${a.updated_at || '-'}`;
+    } else if (data.type === 'server') {
+      const srv = data.info;
+      const gpus = srv.gpus || [];
+      fontSize = '9px';
+      fontColor = '#88ccff';
+      panelW = 440;
+      panelH = Math.max(200, 90 + gpus.length * 14);
+
+      let lines = [
+        `  ${srv.name} (${srv.gpu_model})  \u2502  ${srv.status.toUpperCase()}`,
+        '',
+        ' GPU  Util           Mem            Temp  Process',
+        ' \u2500\u2500\u2500  \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500  \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500  \u2500\u2500\u2500\u2500  \u2500\u2500\u2500\u2500\u2500\u2500\u2500',
+      ];
+      gpus.forEach(g => {
+        const utilBar = '\u2588'.repeat(Math.round(g.util / 10)) + '\u2591'.repeat(10 - Math.round(g.util / 10));
+        const memPct = Math.round(g.mem_used / g.mem_total * 100);
+        const memGB = `${(g.mem_used / 1024).toFixed(0)}/${(g.mem_total / 1024).toFixed(0)}G`;
+        lines.push(` #${String(g.index).padStart(2)}  ${utilBar} ${String(g.util).padStart(3)}%  ${memGB.padStart(10)} ${String(memPct).padStart(3)}%  ${String(g.temp).padStart(3)}\u00B0C  ${g.process || '-'}`);
+      });
+      content = lines.join('\n');
+    }
+
     const bg = this.add.graphics();
-    bg.fillStyle(0x1a1a2e, 0.95);
+    bg.fillStyle(0x0d1117, 0.95);
     bg.fillRoundedRect(CANVAS_W/2 - panelW/2, CANVAS_H/2 - panelH/2, panelW, panelH, 12);
     bg.lineStyle(2, 0x4fc3f7);
     bg.strokeRoundedRect(CANVAS_W/2 - panelW/2, CANVAS_H/2 - panelH/2, panelW, panelH, 12);
     this.infoPanel.add(bg);
 
-    let content = '';
-    if (data.type === 'agent') {
-      const a = data.info;
-      content = `${a.name || a.id}\n\n状态: ${a.state}\n详情: ${a.detail || '-'}\n更新: ${a.updated_at || '-'}`;
-    } else if (data.type === 'server') {
-      const srv = data.info;
-      let lines = [`${srv.name} (${srv.gpu_model})`, `状态: ${srv.status}`, ''];
-      if (srv.gpus) {
-        srv.gpus.forEach(g => {
-          const bar = '█'.repeat(Math.round(g.util/10)) + '░'.repeat(10 - Math.round(g.util/10));
-          lines.push(`GPU${g.index} ${bar} ${g.util}% ${g.temp}°C ${g.process || ''}`);
-        });
-      }
-      if (srv.jobs) {
-        lines.push('', '--- Jobs ---');
-        srv.jobs.forEach(j => lines.push(`${j.name} ${j.runtime}/${j.wall_time}`));
-      }
-      content = lines.join('\n');
-    }
-
-    const text = this.add.text(CANVAS_W/2, CANVAS_H/2 - 10, content, {
-      fontSize: data.type === 'server' ? '9px' : '12px',
-      color: data.type === 'server' ? '#88ccff' : '#ffffff',
-      fontFamily: 'monospace', align: 'center', lineSpacing: 4
-    }).setOrigin(0.5);
+    const text = this.add.text(CANVAS_W/2 - panelW/2 + 16, CANVAS_H/2 - panelH/2 + 16, content, {
+      fontSize, color: fontColor,
+      fontFamily: 'monospace', lineSpacing: 4
+    });
     this.infoPanel.add(text);
 
-    const hint = this.add.text(CANVAS_W/2, CANVAS_H/2 + panelH/2 - 20, '按 SPACE 关闭', {
+    const hint = this.add.text(CANVAS_W/2, CANVAS_H/2 + panelH/2 - 20, '\u6309 SPACE \u5173\u95ED', {
       fontSize: '10px', color: '#666', fontFamily: 'monospace'
     }).setOrigin(0.5);
     this.infoPanel.add(hint);
@@ -853,6 +1244,7 @@ class MainScene extends Phaser.Scene {
         this._lastServerJson = newJson;
         this.serverData = data;
         if (this.currentRoom === 'server') this.drawServerRacks();
+        if (this.currentRoom === 'lobby') this.updateGPUWall();
       }
     }).catch(() => {});
   }
@@ -960,6 +1352,9 @@ class MainScene extends Phaser.Scene {
     // Wise NPC proximity check
     this.updateWiseNPC(nx, ny);
 
+    // GPU wall proximity detail
+    this.updateGPUWallProximity(nx, ny);
+
     // ─── Debug toggle (G key) ───
     if (Phaser.Input.Keyboard.JustDown(this.debugKey)) {
       this.debugMode = !this.debugMode;
@@ -1018,6 +1413,17 @@ class MainScene extends Phaser.Scene {
             if (d < closestDist) { closestDist = d; closest = { type: 'server', info: child.serverInfo }; }
           }
         });
+      }
+
+      // GPU wall racks in lobby
+      if (this.currentRoom === 'lobby' && this.gpuWall) {
+        for (const [id, entry] of Object.entries(this.gpuWall)) {
+          const d = Phaser.Math.Distance.Between(nx, ny, entry.x, entry.y);
+          if (d < closestDist) {
+            const srvData = (this.serverData.servers || []).find(s => s.id === id);
+            if (srvData) { closestDist = d; closest = { type: 'server', info: srvData }; }
+          }
+        }
       }
 
       if (closest) this.showInfoPanel(closest);
