@@ -1,65 +1,30 @@
 // ═══════════════════════════════════════════════════════════════
-//  Pixel Office RPG — Phaser 3 Game
-//  Isaac-style room navigation, agent NPCs, server room
+//  Pixel Office RPG — 2.5D Top-Down (3/4 view, MyVoiceZoo style)
 // ═══════════════════════════════════════════════════════════════
 
 const API_BASE = 'http://127.0.0.1:19100';
 
-// ─── Room definitions ───
-// Each room: { id, name, color, doors: [{dir, target}], furniture: [...] }
-const ROOM_W = 640;
-const ROOM_H = 480;
-const TILE = 32;
-const DOOR_SIZE = 64;
-const WALL_THICK = 32;
+const CANVAS_W = 960;
+const CANVAS_H = 640;
 
+// Room playable area
+const ROOM_X = 60;
+const ROOM_Y = 60;
+const ROOM_W = 840;
+const ROOM_H = 520;
+
+// ─── Rooms ───
 const ROOMS = {
-  lobby:      { id: 'lobby',      name: '大厅',       color: 0x3a3a5c, doors: ['right','down','left'], icon: '🏠' },
-  workspace:  { id: 'workspace',  name: '工作室',     color: 0x2d4a3e, doors: ['right'],               icon: '💻' },
-  debug_room: { id: 'debug_room', name: 'Debug室',    color: 0x4a2d2d, doors: ['left'],                icon: '🐛' },
-  lab:        { id: 'lab',        name: '研究室',      color: 0x2d3a4a, doors: ['right'],               icon: '📚' },
-  lounge:     { id: 'lounge',     name: '休息室',      color: 0x4a3a2d, doors: ['up','down','left'],    icon: '☕' },
-  server:     { id: 'server',     name: '服务器机房',   color: 0x1a2a3a, doors: ['up'],                  icon: '🖥' },
+  lobby:      { id: 'lobby',      name: '大厅',       groundColor: 0x7a8a6a, wallColor: 0x9caa8c, trim: 0xb8c8a8, icon: '🏠' },
+  server:     { id: 'server',     name: '服务器机房',   groundColor: 0x4a5a6a, wallColor: 0x5a6a7a, trim: 0x7a8a9a, icon: '🖥' },
 };
 
-// Adjacency: door direction → neighbor room
 const ADJACENCY = {
-  lobby:      { left: 'workspace', right: 'debug_room', down: 'lounge' },
-  workspace:  { right: 'lobby' },
-  debug_room: { left: 'lobby' },
-  lab:        { right: 'lounge' },
-  lounge:     { up: 'lobby', down: 'server', left: 'lab' },
-  server:     { up: 'lounge' },
+  lobby:      {},
 };
 
-// Door positions (center of door in room coords)
-function doorPos(dir) {
-  switch(dir) {
-    case 'up':    return { x: ROOM_W/2, y: WALL_THICK/2 };
-    case 'down':  return { x: ROOM_W/2, y: ROOM_H - WALL_THICK/2 };
-    case 'left':  return { x: WALL_THICK/2, y: ROOM_H/2 };
-    case 'right': return { x: ROOM_W - WALL_THICK/2, y: ROOM_H/2 };
-  }
-}
+const DOOR_W = 120;
 
-// Opposite direction
-function oppositeDir(dir) {
-  return { up:'down', down:'up', left:'right', right:'left' }[dir];
-}
-
-// Spawn position when entering from a direction
-function spawnPos(fromDir) {
-  switch(fromDir) {
-    case 'up':    return { x: ROOM_W/2, y: ROOM_H - WALL_THICK - 40 };
-    case 'down':  return { x: ROOM_W/2, y: WALL_THICK + 40 };
-    case 'left':  return { x: ROOM_W - WALL_THICK - 40, y: ROOM_H/2 };
-    case 'right': return { x: WALL_THICK + 40, y: ROOM_H/2 };
-  }
-}
-
-
-// ═══════════════════════════════════════════════════════════════
-//  Main Scene
 // ═══════════════════════════════════════════════════════════════
 class MainScene extends Phaser.Scene {
   constructor() {
@@ -67,526 +32,729 @@ class MainScene extends Phaser.Scene {
     this.currentRoom = 'lobby';
     this.agents = [];
     this.serverData = { servers: [] };
-    this.agentSprites = {};
     this.transitioning = false;
-    this.interactTarget = null;
     this.infoPanel = null;
+    this.agentSprites = {};
+    this.depthObjects = []; // all objects needing Y-sort
+    this.colliders = []; // {x, y, w, h} rectangles for collision
+    this.debugMode = false;
   }
 
   preload() {
-    // We'll generate pixel sprites programmatically (no external assets needed for prototype)
+    const charBase = 'assets/characters/Free Mini Characters 2';
+    // Player = White (32x32 per frame)
+    this.load.spritesheet('white_idle', `${charBase}/White/White_Idle.png`, { frameWidth: 32, frameHeight: 32 });
+    this.load.spritesheet('white_run', `${charBase}/White/White_Run.png`, { frameWidth: 32, frameHeight: 32 });
+    // NPC 1 = Fish
+    this.load.spritesheet('fish_idle', `${charBase}/Fish/Fish_Idle.png`, { frameWidth: 32, frameHeight: 32 });
+    this.load.spritesheet('fish_run', `${charBase}/Fish/Fish_Run.png`, { frameWidth: 32, frameHeight: 32 });
+    // NPC 2 = Yellow
+    this.load.spritesheet('yellow_idle', `${charBase}/Yellow/Yellow_Idle.png`, { frameWidth: 32, frameHeight: 32 });
+    this.load.spritesheet('yellow_run', `${charBase}/Yellow/Yellow_Run.png`, { frameWidth: 32, frameHeight: 32 });
+
+    // Office furniture (48x48 singles)
+    const oBase = 'assets/office/4_Modern_Office_singles/48x48';
+    const singles = {
+      'plant':      98,  'plant2':     99,  'plant3':    100,
+      'chair_b1':  101, 'chair_b2':   104, 'chair_o1':  107, 'chair_o2': 110,
+      'keyboard':  116, 'laptop':     139, 'monitor':   130,
+      'lamp':      140, 'lamp2':      142,
+      'printer':   148,
+      'desk_pc':   227, 'desk_pc2':   229,
+      'art1':       96, 'art2':        97, 'art3':      113,
+      'server1':   201, 'server2':    202, 'server3':   203,
+      'sofa1':     197, 'sofa2':      198, 'sofa3':     199,
+      'vending':   220,
+      'tv':        215,
+      'dualmon':   305,
+    };
+    for (const [key, num] of Object.entries(singles)) {
+      this.load.image(`off_${key}`, `${oBase}/Modern_Office_Singles_48x48_${num}.png`);
+    }
+
+    // Room builder tileset (for floor/wall tiles)
+    this.load.image('room_tileset', 'assets/office/1_Room_Builder_Office/Room_Builder_Office_48x48.png');
   }
 
   create() {
-    // ─── Generate textures ───
-    this.generateTextures();
+    // Animations
+    this.anims.create({ key: 'player_idle', frames: this.anims.generateFrameNumbers('white_idle', { start: 0, end: 7 }), frameRate: 8, repeat: -1 });
+    this.anims.create({ key: 'player_run', frames: this.anims.generateFrameNumbers('white_run', { start: 0, end: 11 }), frameRate: 12, repeat: -1 });
+    this.anims.create({ key: 'fish_idle_anim', frames: this.anims.generateFrameNumbers('fish_idle', { start: 0, end: 7 }), frameRate: 8, repeat: -1 });
+    this.anims.create({ key: 'fish_run_anim', frames: this.anims.generateFrameNumbers('fish_run', { start: 0, end: 11 }), frameRate: 12, repeat: -1 });
+    this.anims.create({ key: 'yellow_idle_anim', frames: this.anims.generateFrameNumbers('yellow_idle', { start: 0, end: 7 }), frameRate: 8, repeat: -1 });
+    this.anims.create({ key: 'yellow_run_anim', frames: this.anims.generateFrameNumbers('yellow_run', { start: 0, end: 11 }), frameRate: 12, repeat: -1 });
 
-    // ─── Room graphics container ───
-    this.roomGroup = this.add.container(0, 0);
+    // Layers
+    this.groundLayer = this.add.container(0, 0).setDepth(0);
+    this.wallLayer = this.add.container(0, 0).setDepth(5);
+    this.mainLayer = this.add.container(0, 0).setDepth(10);
+    this.uiLayer = this.add.container(0, 0).setDepth(100);
 
-    // ─── Player ───
-    this.player = this.add.sprite(ROOM_W/2, ROOM_H/2, 'player', 0);
-    this.player.setDepth(100);
+    // Player (no container — direct sprites for correct depth sorting)
+    this.playerX = ROOM_X + ROOM_W / 2;
+    this.playerY = ROOM_Y + ROOM_H / 2;
+    this.playerShadow = this.add.ellipse(this.playerX, this.playerY + 4, 30, 10, 0x000000, 0.25);
+    this.playerShadow.sortY = -99999; // shadow always behind
+    this.playerBody = this.add.sprite(this.playerX, this.playerY - 16, 'white_idle').setScale(3);
+    this.playerBody.play('player_idle');
+    this.mainLayer.add(this.playerShadow);
+    this.mainLayer.add(this.playerBody);
 
-    // ─── Agent layer ───
-    this.agentGroup = this.add.container(0, 0);
-    this.agentGroup.setDepth(90);
-
-    // ─── UI layer (room name, minimap, info panel) ───
-    this.uiGroup = this.add.container(0, 0);
-    this.uiGroup.setDepth(200);
-
-    // ─── Controls ───
+    // Controls
     this.cursors = this.input.keyboard.createCursorKeys();
     this.wasd = this.input.keyboard.addKeys('W,A,S,D');
     this.spaceKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.SPACE);
+    this.debugKey = this.input.keyboard.addKey(Phaser.Input.Keyboard.KeyCodes.G);
 
-    // ─── Draw initial room ───
+    // Debug overlay layer
+    this.debugLayer = this.add.container(0, 0).setDepth(999);
+    this.debugGfx = this.add.graphics();
+    this.debugLayer.add(this.debugGfx);
+    this.debugLayer.setVisible(false);
+
     this.drawRoom(this.currentRoom);
-    this.drawMinimap();
-    this.drawRoomLabel();
 
-    // ─── Fetch data periodically ───
-    this.time.addEvent({ delay: 2000, callback: () => this.fetchAgents(), loop: true });
+    // this.time.addEvent({ delay: 2000, callback: () => this.fetchAgents(), loop: true });
     this.time.addEvent({ delay: 1000, callback: () => this.fetchServerStatus(), loop: true });
-    this.fetchAgents();
+    // this.fetchAgents();
     this.fetchServerStatus();
   }
 
-  // ─── Texture generation (pixel art, no external files) ───
-  generateTextures() {
-    // Player character (16x16 scaled)
-    const pg = this.make.graphics({ add: false });
-    // body
-    pg.fillStyle(0x4fc3f7); pg.fillRect(4,4,8,6);
-    // head
-    pg.fillStyle(0xffcc80); pg.fillRect(5,0,6,5);
-    // eyes
-    pg.fillStyle(0x333333); pg.fillRect(6,2,1,1); pg.fillRect(9,2,1,1);
-    // legs
-    pg.fillStyle(0x3949ab); pg.fillRect(5,10,3,4); pg.fillRect(8,10,3,4);
-    // shoes
-    pg.fillStyle(0x5d4037); pg.fillRect(5,14,3,2); pg.fillRect(8,14,3,2);
-    pg.generateTexture('player', 16, 16);
-    pg.destroy();
 
-    // Player walk frames
-    for (let f = 0; f < 2; f++) {
-      const wg = this.make.graphics({ add: false });
-      wg.fillStyle(0x4fc3f7); wg.fillRect(4,4,8,6);
-      wg.fillStyle(0xffcc80); wg.fillRect(5,0,6,5);
-      wg.fillStyle(0x333333); wg.fillRect(6,2,1,1); wg.fillRect(9,2,1,1);
-      wg.fillStyle(0x3949ab);
-      if (f === 0) { wg.fillRect(4,10,3,4); wg.fillRect(9,10,3,4); }
-      else { wg.fillRect(6,10,3,4); wg.fillRect(7,10,3,4); }
-      wg.fillStyle(0x5d4037);
-      if (f === 0) { wg.fillRect(4,14,3,2); wg.fillRect(9,14,3,2); }
-      else { wg.fillRect(6,14,3,2); wg.fillRect(7,14,3,2); }
-      wg.generateTexture('player_walk_' + f, 16, 16);
-      wg.destroy();
-    }
-
-    // NPC/Agent character (different colors per state)
-    const stateColors = {
-      idle: 0x81c784, writing: 0xffd54f, executing: 0xff8a65,
-      researching: 0x64b5f6, syncing: 0xba68c8, error: 0xef5350
-    };
-    for (const [state, color] of Object.entries(stateColors)) {
-      const ng = this.make.graphics({ add: false });
-      ng.fillStyle(color); ng.fillRect(4,4,8,6);
-      ng.fillStyle(0xffcc80); ng.fillRect(5,0,6,5);
-      ng.fillStyle(0x333333); ng.fillRect(6,2,1,1); ng.fillRect(9,2,1,1);
-      ng.fillStyle(0x555555); ng.fillRect(5,10,3,5); ng.fillRect(8,10,3,5);
-      ng.generateTexture('npc_' + state, 16, 16);
-      ng.destroy();
-    }
-
-    // Server rack texture (32x48)
-    const sg = this.make.graphics({ add: false });
-    sg.fillStyle(0x37474f); sg.fillRect(0,0,32,48);
-    sg.fillStyle(0x263238); sg.fillRect(2,2,28,44);
-    // drive bays
-    for (let y = 4; y < 44; y += 6) {
-      sg.fillStyle(0x455a64); sg.fillRect(4, y, 24, 4);
-      sg.fillStyle(0x00e676); sg.fillRect(26, y+1, 2, 2); // LED
-    }
-    sg.generateTexture('server_rack', 32, 48);
-    sg.destroy();
-
-    // Furniture textures
-    // Desk
-    const dg = this.make.graphics({ add: false });
-    dg.fillStyle(0x795548); dg.fillRect(0,8,40,16);
-    dg.fillStyle(0x5d4037); dg.fillRect(2,24,4,12); dg.fillRect(34,24,4,12);
-    dg.fillStyle(0x90caf9); dg.fillRect(8,2,16,10); // monitor
-    dg.fillStyle(0x333333); dg.fillRect(14,12,4,4); // monitor stand
-    dg.generateTexture('desk', 40, 36);
-    dg.destroy();
-
-    // Sofa
-    const sfg = this.make.graphics({ add: false });
-    sfg.fillStyle(0xc62828); sfg.fillRect(0,4,48,20);
-    sfg.fillStyle(0xb71c1c); sfg.fillRect(0,0,6,24); sfg.fillRect(42,0,6,24);
-    sfg.fillStyle(0xd32f2f); sfg.fillRect(6,8,36,12);
-    sfg.generateTexture('sofa', 48, 24);
-    sfg.destroy();
-
-    // Bookshelf
-    const bg = this.make.graphics({ add: false });
-    bg.fillStyle(0x5d4037); bg.fillRect(0,0,36,48);
-    bg.fillStyle(0x4e342e); bg.fillRect(2,2,32,44);
-    const bookColors = [0xe53935,0x1e88e5,0x43a047,0xfdd835,0x8e24aa,0xff6f00];
-    for (let row = 0; row < 3; row++) {
-      for (let col = 0; col < 4; col++) {
-        bg.fillStyle(bookColors[(row*4+col)%bookColors.length]);
-        bg.fillRect(4+col*8, 4+row*15, 6, 13);
-      }
-    }
-    bg.generateTexture('bookshelf', 36, 48);
-    bg.destroy();
-
-    // Coffee machine
-    const cg = this.make.graphics({ add: false });
-    cg.fillStyle(0x616161); cg.fillRect(4,0,16,24);
-    cg.fillStyle(0x424242); cg.fillRect(6,2,12,16);
-    cg.fillStyle(0xff5722); cg.fillRect(10,20,4,2); // button
-    cg.fillStyle(0x795548); cg.fillRect(8,24,8,6); // cup
-    cg.generateTexture('coffee', 24, 30);
-    cg.destroy();
-
-    // Bug sprite for debug room
-    const bugG = this.make.graphics({ add: false });
-    bugG.fillStyle(0x4caf50); bugG.fillRect(4,4,8,8);
-    bugG.fillStyle(0x333333); bugG.fillRect(2,2,2,2); bugG.fillRect(12,2,2,2); // antennae
-    bugG.fillStyle(0x388e3c); bugG.fillRect(1,6,3,4); bugG.fillRect(12,6,3,4); // legs
-    bugG.fillStyle(0x333333); bugG.fillRect(6,6,1,1); bugG.fillRect(9,6,1,1); // eyes
-    bugG.generateTexture('bug', 16, 16);
-    bugG.destroy();
-  }
-
-  // ─── Draw a room ───
+  // ═══════════════════════════════════════════════════════════
+  //  Draw Room
+  // ═══════════════════════════════════════════════════════════
   drawRoom(roomId, fromDir) {
-    const room = ROOMS[roomId];
-    this.roomGroup.removeAll(true);
+    this.groundLayer.removeAll(true);
+    this.wallLayer.removeAll(true);
+    // Clear mainLayer except player
+    const keep = [this.playerBody, this.playerShadow];
+    const rem = [];
+    this.mainLayer.each(c => { if (!keep.includes(c)) rem.push(c); });
+    rem.forEach(c => { this.mainLayer.remove(c); c.destroy(); });
+
     this.currentRoom = roomId;
-
-    // Floor
-    const floor = this.add.rectangle(ROOM_W/2, ROOM_H/2, ROOM_W, ROOM_H, room.color);
-    this.roomGroup.add(floor);
-
-    // Floor tiles pattern
-    const tileG = this.add.graphics();
-    tileG.lineStyle(1, 0xffffff, 0.05);
-    for (let x = 0; x <= ROOM_W; x += TILE) { tileG.lineBetween(x, 0, x, ROOM_H); }
-    for (let y = 0; y <= ROOM_H; y += TILE) { tileG.lineBetween(0, y, ROOM_W, y); }
-    this.roomGroup.add(tileG);
-
-    // Walls
-    const wallColor = Phaser.Display.Color.IntegerToColor(room.color).brighten(15).color;
+    const room = ROOMS[roomId];
     const adj = ADJACENCY[roomId] || {};
-    const walls = this.add.graphics();
-    walls.fillStyle(wallColor, 1);
+    this.depthObjects = [];
+    this.colliders = [];
 
+    // ─── Ground ───
+    // Grass/floor base
+    const ground = this.add.graphics();
+    ground.fillStyle(room.groundColor);
+    ground.fillRoundedRect(ROOM_X, ROOM_Y, ROOM_W, ROOM_H, 12);
+
+    // Subtle texture: scattered dots
+    ground.fillStyle(0x000000, 0.04);
+    for (let i = 0; i < 60; i++) {
+      const dx = ROOM_X + 20 + Math.random() * (ROOM_W - 40);
+      const dy = ROOM_Y + 20 + Math.random() * (ROOM_H - 40);
+      ground.fillCircle(dx, dy, 2 + Math.random() * 3);
+    }
+    // Lighter patches
+    ground.fillStyle(0xffffff, 0.05);
+    for (let i = 0; i < 20; i++) {
+      const dx = ROOM_X + 30 + Math.random() * (ROOM_W - 60);
+      const dy = ROOM_Y + 30 + Math.random() * (ROOM_H - 60);
+      ground.fillCircle(dx, dy, 8 + Math.random() * 15);
+    }
+    this.groundLayer.add(ground);
+
+    // ─── Walls / Borders (soft rounded edges with depth) ───
+    const wallG = this.add.graphics();
+    const wt = 16; // wall thickness visual
+
+    // Wall "front face" (bottom edge has more visible face)
     // Top wall
-    if (!adj.up && !room.doors.includes('up')) {
-      walls.fillRect(0, 0, ROOM_W, WALL_THICK);
+    wallG.fillStyle(room.wallColor);
+    if (!adj.up) {
+      wallG.fillRoundedRect(ROOM_X - wt, ROOM_Y - wt * 2, ROOM_W + wt * 2, wt * 2, 8);
     } else {
-      walls.fillRect(0, 0, ROOM_W/2 - DOOR_SIZE/2, WALL_THICK);
-      walls.fillRect(ROOM_W/2 + DOOR_SIZE/2, 0, ROOM_W/2 - DOOR_SIZE/2, WALL_THICK);
+      const doorL = ROOM_X + ROOM_W / 2 - DOOR_W / 2;
+      const doorR = ROOM_X + ROOM_W / 2 + DOOR_W / 2;
+      wallG.fillRoundedRect(ROOM_X - wt, ROOM_Y - wt * 2, doorL - ROOM_X + wt, wt * 2, 8);
+      wallG.fillRoundedRect(doorR, ROOM_Y - wt * 2, ROOM_X + ROOM_W + wt - doorR, wt * 2, 8);
     }
-    // Bottom wall
-    if (!adj.down && !room.doors.includes('down')) {
-      walls.fillRect(0, ROOM_H - WALL_THICK, ROOM_W, WALL_THICK);
+
+    // Bottom wall (taller front face for depth)
+    wallG.fillStyle(room.wallColor);
+    const bwh = wt * 3; // bottom wall height (front face)
+    if (!adj.down) {
+      wallG.fillRoundedRect(ROOM_X - wt, ROOM_Y + ROOM_H, ROOM_W + wt * 2, bwh, 8);
+      // Darker bottom face
+      wallG.fillStyle(Phaser.Display.Color.IntegerToColor(room.wallColor).darken(20).color);
+      wallG.fillRoundedRect(ROOM_X - wt, ROOM_Y + ROOM_H + bwh - 8, ROOM_W + wt * 2, 8, { bl: 8, br: 8, tl: 0, tr: 0 });
     } else {
-      walls.fillRect(0, ROOM_H - WALL_THICK, ROOM_W/2 - DOOR_SIZE/2, WALL_THICK);
-      walls.fillRect(ROOM_W/2 + DOOR_SIZE/2, ROOM_H - WALL_THICK, ROOM_W/2 - DOOR_SIZE/2, WALL_THICK);
+      const doorL = ROOM_X + ROOM_W / 2 - DOOR_W / 2;
+      const doorR = ROOM_X + ROOM_W / 2 + DOOR_W / 2;
+      wallG.fillStyle(room.wallColor);
+      wallG.fillRoundedRect(ROOM_X - wt, ROOM_Y + ROOM_H, doorL - ROOM_X + wt, bwh, 8);
+      wallG.fillRoundedRect(doorR, ROOM_Y + ROOM_H, ROOM_X + ROOM_W + wt - doorR, bwh, 8);
     }
+
     // Left wall
-    if (!adj.left && !room.doors.includes('left')) {
-      walls.fillRect(0, 0, WALL_THICK, ROOM_H);
+    wallG.fillStyle(Phaser.Display.Color.IntegerToColor(room.wallColor).darken(10).color);
+    if (!adj.left) {
+      wallG.fillRoundedRect(ROOM_X - wt * 2, ROOM_Y - wt * 2, wt * 2, ROOM_H + wt * 2 + bwh, 8);
     } else {
-      walls.fillRect(0, 0, WALL_THICK, ROOM_H/2 - DOOR_SIZE/2);
-      walls.fillRect(0, ROOM_H/2 + DOOR_SIZE/2, WALL_THICK, ROOM_H/2 - DOOR_SIZE/2);
+      const doorT = ROOM_Y + ROOM_H / 2 - DOOR_W / 2;
+      const doorB = ROOM_Y + ROOM_H / 2 + DOOR_W / 2;
+      wallG.fillRoundedRect(ROOM_X - wt * 2, ROOM_Y - wt * 2, wt * 2, doorT - ROOM_Y + wt * 2, 8);
+      wallG.fillRoundedRect(ROOM_X - wt * 2, doorB, wt * 2, ROOM_Y + ROOM_H + bwh - doorB, 8);
     }
+
     // Right wall
-    if (!adj.right && !room.doors.includes('right')) {
-      walls.fillRect(ROOM_W - WALL_THICK, 0, WALL_THICK, ROOM_H);
+    wallG.fillStyle(Phaser.Display.Color.IntegerToColor(room.wallColor).darken(10).color);
+    if (!adj.right) {
+      wallG.fillRoundedRect(ROOM_X + ROOM_W, ROOM_Y - wt * 2, wt * 2, ROOM_H + wt * 2 + bwh, 8);
     } else {
-      walls.fillRect(ROOM_W - WALL_THICK, 0, WALL_THICK, ROOM_H/2 - DOOR_SIZE/2);
-      walls.fillRect(ROOM_W - WALL_THICK, ROOM_H/2 + DOOR_SIZE/2, WALL_THICK, ROOM_H/2 - DOOR_SIZE/2);
+      const doorT = ROOM_Y + ROOM_H / 2 - DOOR_W / 2;
+      const doorB = ROOM_Y + ROOM_H / 2 + DOOR_W / 2;
+      wallG.fillRoundedRect(ROOM_X + ROOM_W, ROOM_Y - wt * 2, wt * 2, doorT - ROOM_Y + wt * 2, 8);
+      wallG.fillRoundedRect(ROOM_X + ROOM_W, doorB, wt * 2, ROOM_Y + ROOM_H + bwh - doorB, 8);
     }
-    this.roomGroup.add(walls);
 
-    // Door indicators (arrows)
-    for (const dir of Object.keys(adj)) {
-      const dp = doorPos(dir);
-      const arrow = this.add.text(dp.x, dp.y, dir === 'up' ? '▲' : dir === 'down' ? '▼' : dir === 'left' ? '◀' : '▶', {
-        fontSize: '16px', color: '#ffffff', fontFamily: 'monospace'
-      }).setOrigin(0.5).setAlpha(0.6);
-      this.roomGroup.add(arrow);
+    this.wallLayer.add(wallG);
 
-      // door label
-      const targetRoom = ROOMS[adj[dir]];
-      if (targetRoom) {
-        const labelY = dir === 'up' ? dp.y + 14 : dir === 'down' ? dp.y - 14 : dp.y + 14;
-        const label = this.add.text(dp.x, labelY, targetRoom.name, {
-          fontSize: '10px', color: '#aaaaaa', fontFamily: 'monospace'
-        }).setOrigin(0.5).setAlpha(0.5);
-        this.roomGroup.add(label);
+    // ─── Door labels ───
+    for (const [dir, target] of Object.entries(adj)) {
+      let lx, ly;
+      const arrow = dir === 'up' ? '↑' : dir === 'down' ? '↓' : dir === 'left' ? '←' : '→';
+      switch (dir) {
+        case 'up':    lx = ROOM_X + ROOM_W / 2; ly = ROOM_Y - 20; break;
+        case 'down':  lx = ROOM_X + ROOM_W / 2; ly = ROOM_Y + ROOM_H + 30; break;
+        case 'left':  lx = ROOM_X - 20; ly = ROOM_Y + ROOM_H / 2; break;
+        case 'right': lx = ROOM_X + ROOM_W + 20; ly = ROOM_Y + ROOM_H / 2; break;
       }
+      const label = this.add.text(lx, ly, `${arrow} ${ROOMS[target].name}`, {
+        fontSize: '13px', color: '#ffffff', fontFamily: 'monospace',
+        backgroundColor: '#00000055', padding: { x: 6, y: 3 }
+      }).setOrigin(0.5).setAlpha(0.7);
+      this.wallLayer.add(label);
+
+      // Glow on door opening
+      const doorGlow = this.add.graphics();
+      doorGlow.fillStyle(0xffffff, 0.08);
+      switch (dir) {
+        case 'up':    doorGlow.fillRoundedRect(ROOM_X + ROOM_W/2 - DOOR_W/2, ROOM_Y - 6, DOOR_W, 12, 4); break;
+        case 'down':  doorGlow.fillRoundedRect(ROOM_X + ROOM_W/2 - DOOR_W/2, ROOM_Y + ROOM_H - 6, DOOR_W, 12, 4); break;
+        case 'left':  doorGlow.fillRoundedRect(ROOM_X - 6, ROOM_Y + ROOM_H/2 - DOOR_W/2, 12, DOOR_W, 4); break;
+        case 'right': doorGlow.fillRoundedRect(ROOM_X + ROOM_W - 6, ROOM_Y + ROOM_H/2 - DOOR_W/2, 12, DOOR_W, 4); break;
+      }
+      this.groundLayer.add(doorGlow);
     }
 
-    // Room-specific furniture
+    // ─── Furniture ───
     this.drawFurniture(roomId);
 
-    // Update agents display
-    this.drawAgents();
-    this.drawRoomLabel();
-    this.drawMinimap();
-
-    // Player position
+    // ─── Spawn ───
     if (fromDir) {
-      const sp = spawnPos(fromDir);
-      this.player.setPosition(sp.x, sp.y);
-    }
-
-    // Server room special rendering
-    if (roomId === 'server') {
-      this.drawServerRacks();
-    }
-  }
-
-  // ─── Room furniture ───
-  drawFurniture(roomId) {
-    const items = [];
-    switch(roomId) {
-      case 'lobby':
-        // Welcome mat / reception
-        items.push(this.add.rectangle(ROOM_W/2, ROOM_H/2 - 40, 80, 8, 0x795548));
-        items.push(this.add.text(ROOM_W/2, ROOM_H/2 - 80, '🏠 Agent Team HQ', {
-          fontSize: '14px', color: '#cccccc', fontFamily: 'monospace'
-        }).setOrigin(0.5));
-        // Some potted plants
-        items.push(this.add.circle(80, 80, 12, 0x4caf50));
-        items.push(this.add.circle(ROOM_W-80, 80, 12, 0x4caf50));
-        break;
-
-      case 'workspace':
-        // Desks
-        for (let i = 0; i < 3; i++) {
-          const dx = 120 + i * 160;
-          items.push(this.add.sprite(dx, 160, 'desk').setScale(2));
-          // Chair
-          items.push(this.add.circle(dx, 200, 8, 0x455a64));
-        }
-        items.push(this.add.text(ROOM_W/2, 60, '💻 工作室', {
-          fontSize: '12px', color: '#aaaaaa', fontFamily: 'monospace'
-        }).setOrigin(0.5));
-        break;
-
-      case 'debug_room':
-        // Bug decorations
-        for (let i = 0; i < 5; i++) {
-          const bx = 100 + Math.random() * (ROOM_W - 200);
-          const by = 80 + Math.random() * (ROOM_H - 160);
-          const bug = this.add.sprite(bx, by, 'bug').setScale(2).setAlpha(0.6);
-          this.tweens.add({
-            targets: bug, x: bx + Phaser.Math.Between(-20, 20),
-            y: by + Phaser.Math.Between(-20, 20),
-            duration: 2000 + Math.random() * 2000, yoyo: true, repeat: -1
-          });
-          items.push(bug);
-        }
-        // Terminal
-        items.push(this.add.rectangle(ROOM_W/2, ROOM_H/2, 80, 50, 0x1b1b1b));
-        items.push(this.add.text(ROOM_W/2, ROOM_H/2, '> stack trace...', {
-          fontSize: '8px', color: '#ef5350', fontFamily: 'monospace'
-        }).setOrigin(0.5));
-        items.push(this.add.text(ROOM_W/2, 60, '🐛 Debug室', {
-          fontSize: '12px', color: '#aaaaaa', fontFamily: 'monospace'
-        }).setOrigin(0.5));
-        break;
-
-      case 'lab':
-        // Bookshelves
-        for (let i = 0; i < 3; i++) {
-          items.push(this.add.sprite(80 + i * 120, 80, 'bookshelf').setScale(2));
-        }
-        // Whiteboard
-        items.push(this.add.rectangle(ROOM_W/2, 340, 200, 80, 0xfafafa));
-        items.push(this.add.text(ROOM_W/2, 340, 'E = mc²\nf(x) = ∫ dx', {
-          fontSize: '10px', color: '#333333', fontFamily: 'monospace', align: 'center'
-        }).setOrigin(0.5));
-        items.push(this.add.text(ROOM_W/2, 60, '📚 研究室', {
-          fontSize: '12px', color: '#aaaaaa', fontFamily: 'monospace'
-        }).setOrigin(0.5));
-        break;
-
-      case 'lounge':
-        // Sofas
-        items.push(this.add.sprite(200, 180, 'sofa').setScale(2));
-        items.push(this.add.sprite(440, 180, 'sofa').setScale(2));
-        // Coffee machine
-        items.push(this.add.sprite(ROOM_W - 80, 120, 'coffee').setScale(2));
-        // Table
-        items.push(this.add.rectangle(320, 280, 100, 60, 0x5d4037));
-        items.push(this.add.text(ROOM_W/2, 60, '☕ 休息室', {
-          fontSize: '12px', color: '#aaaaaa', fontFamily: 'monospace'
-        }).setOrigin(0.5));
-        break;
-
-      case 'server':
-        items.push(this.add.text(ROOM_W/2, 50, '🖥 服务器机房', {
-          fontSize: '12px', color: '#88ccff', fontFamily: 'monospace'
-        }).setOrigin(0.5));
-        break;
-    }
-    items.forEach(item => { item.setDepth(50); this.roomGroup.add(item); });
-  }
-
-  // ─── Server room: draw racks with live data ───
-  drawServerRacks() {
-    if (this.serverRackGroup) this.serverRackGroup.removeAll(true);
-    this.serverRackGroup = this.add.container(0, 0).setDepth(60);
-
-    const servers = this.serverData.servers || [];
-    const startX = 80;
-    const spacing = 120;
-
-    servers.forEach((srv, i) => {
-      const x = startX + (i % 4) * spacing;
-      const y = i < 4 ? 160 : 320;
-
-      // Rack sprite
-      const rack = this.add.sprite(x, y, 'server_rack').setScale(2.5);
-      this.serverRackGroup.add(rack);
-
-      // Server name
-      const nameText = this.add.text(x, y - 68, srv.name, {
-        fontSize: '10px', color: '#ffffff', fontFamily: 'monospace', fontStyle: 'bold'
-      }).setOrigin(0.5);
-      this.serverRackGroup.add(nameText);
-
-      // GPU model
-      const modelText = this.add.text(x, y - 56, srv.gpu_model, {
-        fontSize: '8px', color: '#888888', fontFamily: 'monospace'
-      }).setOrigin(0.5);
-      this.serverRackGroup.add(modelText);
-
-      // GPU usage bar
-      const totalGpus = srv.gpus ? srv.gpus.length : 0;
-      const usedGpus = srv.gpus ? srv.gpus.filter(g => g.util > 10).length : 0;
-
-      // Bar background
-      const barW = 60;
-      const barH = 8;
-      const barX = x - barW/2;
-      const barY = y + 68;
-      const barBg = this.add.rectangle(x, barY, barW, barH, 0x333333);
-      this.serverRackGroup.add(barBg);
-
-      // Bar fill
-      const fillW = totalGpus > 0 ? (usedGpus / totalGpus) * barW : 0;
-      const fillColor = usedGpus/totalGpus > 0.9 ? 0xef5350 : usedGpus/totalGpus > 0.6 ? 0xffd54f : 0x4caf50;
-      if (fillW > 0) {
-        const barFill = this.add.rectangle(x - barW/2 + fillW/2, barY, fillW, barH, fillColor);
-        this.serverRackGroup.add(barFill);
+      const cx = ROOM_X + ROOM_W / 2, cy = ROOM_Y + ROOM_H / 2;
+      switch (fromDir) {
+        case 'up':    this.playerX = cx; this.playerY = ROOM_Y + ROOM_H - 50; break;
+        case 'down':  this.playerX = cx; this.playerY = ROOM_Y + 50; break;
+        case 'left':  this.playerX = ROOM_X + ROOM_W - 50; this.playerY = cy; break;
+        case 'right': this.playerX = ROOM_X + 50; this.playerY = cy; break;
       }
+    }
 
-      // Usage text
-      const usageText = this.add.text(x, barY + 12, `${usedGpus}/${totalGpus} GPU`, {
-        fontSize: '8px', color: '#aaaaaa', fontFamily: 'monospace'
-      }).setOrigin(0.5);
-      this.serverRackGroup.add(usageText);
+    this.drawUI();
+    // this.drawAgents();
+    if (roomId === 'server') this.drawServerRacks();
+  }
 
-      // Temperature (average)
-      const avgTemp = srv.gpus && srv.gpus.length > 0
-        ? Math.round(srv.gpus.reduce((s,g) => s+g.temp, 0) / srv.gpus.length)
-        : 0;
-      const tempColor = avgTemp >= 80 ? '#ef5350' : avgTemp >= 70 ? '#ffd54f' : '#4caf50';
-      const tempText = this.add.text(x, barY + 24, `${avgTemp}°C`, {
-        fontSize: '8px', color: tempColor, fontFamily: 'monospace'
-      }).setOrigin(0.5);
-      this.serverRackGroup.add(tempText);
+  // ─── Furniture helper: a 2.5D box ───
+  drawFurniture(roomId) {
+    const S = 1.3; // sprite scale
+    switch (roomId) {
+      case 'lobby': {
+        this.addText(ROOM_X + ROOM_W/2, ROOM_Y + 40, 'Agent Team HQ', '#ddd', '16px');
 
-      // Status LED
-      const statusColors = { normal: 0x4caf50, busy: 0xffd54f, error: 0xef5350, offline: 0x666666 };
-      const ledColor = statusColors[srv.status] || 0x666666;
-      const led = this.add.circle(x + 30, y - 55, 4, ledColor);
-      this.serverRackGroup.add(led);
+        // Single item for debugging
+        this.placeSprite('off_printer', ROOM_X + ROOM_W / 2, ROOM_Y + ROOM_H / 2, S);
 
-      // Blinking LED animation
-      this.tweens.add({
-        targets: led, alpha: 0.3, duration: 500 + Math.random()*500,
-        yoyo: true, repeat: -1
+        // NPC: wise character in top-left
+        this.placeWiseNPC(ROOM_X + 100, ROOM_Y + 140);
+        break;
+      }
+    }
+  }
+
+  placeWiseNPC(x, y) {
+    // NPC sprite (Fish character)
+    this.wiseNPC = this.add.sprite(x, y - 16, 'fish_idle').setScale(3);
+    this.wiseNPC.play('fish_idle_anim');
+    this.wiseNPC.sortY = y + 20;
+    this.mainLayer.add(this.wiseNPC);
+
+    // Shadow
+    const shadow = this.add.ellipse(x, y + 4, 28, 10, 0x000000, 0.25);
+    shadow.sortY = -99999;
+    this.mainLayer.add(shadow);
+
+    // Name tag
+    const nameBg = this.add.graphics();
+    nameBg.fillStyle(0x000000, 0.6);
+    nameBg.fillRoundedRect(x - 24, y - 42, 48, 16, 6);
+    nameBg.sortY = -99999;
+    this.mainLayer.add(nameBg);
+    const nameLabel = this.add.text(x, y - 34, '智者', {
+      fontSize: '10px', color: '#ffd54f', fontFamily: 'monospace'
+    }).setOrigin(0.5);
+    nameLabel.sortY = -99999;
+    this.mainLayer.add(nameLabel);
+
+    // Dialogue state
+    this.wiseNPCPos = { x, y };
+    this.wiseDialogueShown = false;
+    this.wiseDialogueGroup = null;
+
+    // 10 quotes
+    this.wiseQuotes = [
+      '代码如水，善利万物而不争。\n写最简单的代码，解决最复杂的问题。',
+      '一个 bug 修了三天，\n往往只是少了一个分号。\n人生亦如此。',
+      'GPU 温度再高，\n也不及 deadline 前一天的心跳。',
+      '最好的架构，\n是你离职后别人还能看懂的架构。',
+      '不要过早优化，\n也不要过早放弃。',
+      '训练模型如同修行：\nloss 会降，patience 要够。',
+      '删掉的代码，\n才是你写过的最好的代码。',
+      'OOM 不是终点，\n而是让你学会珍惜显存的起点。',
+      '今天的 TODO，\n是明天的 tech debt。\n后天的 legacy。',
+      '最可怕的不是 bug，\n而是没有 test 的 feature。',
+    ];
+  }
+
+  updateWiseNPC(px, py) {
+    if (!this.wiseNPCPos) return;
+    const dist = Phaser.Math.Distance.Between(px, py, this.wiseNPCPos.x, this.wiseNPCPos.y);
+
+    if (dist < 80 && !this.wiseDialogueShown) {
+      this.showWiseDialogue();
+      this.wiseDialogueShown = true;
+    } else if (dist >= 120 && this.wiseDialogueShown) {
+      this.hideWiseDialogue();
+      this.wiseDialogueShown = false;
+    }
+  }
+
+  addChatBubble(who, text) {
+    const history = document.getElementById('chat-history');
+    const div = document.createElement('div');
+    div.className = 'chat-msg ' + who;
+    const bubble = document.createElement('span');
+    bubble.className = 'bubble';
+    bubble.textContent = text;
+    div.appendChild(bubble);
+    history.appendChild(div);
+    history.scrollTop = history.scrollHeight;
+  }
+
+  openChat() {
+    this.chatOpen = true;
+    const overlay = document.getElementById('chat-overlay');
+    const history = document.getElementById('chat-history');
+
+    overlay.style.display = 'block';
+
+    // Only add greeting on first open
+    if (!this._chatInited) {
+      history.innerHTML = '';
+      this.addChatBubble('system', '你走近了智者...');
+      this.addChatBubble('npc', '有什么想问的？');
+      this._chatInited = true;
+    }
+
+    this.input.keyboard.enabled = false;
+
+    if (this._chatCleanup) this._chatCleanup();
+
+    const inputEl = document.getElementById('chat-input');
+    const sendBtn = document.getElementById('chat-send');
+    inputEl.value = '';
+    inputEl.focus();
+
+    const self = this;
+    let sending = false;
+
+    const sendMessage = () => {
+      const msg = inputEl.value.trim();
+      if (!msg || sending) return;
+      sending = true;
+      inputEl.value = '';
+
+      self.addChatBubble('user', msg);
+      self.addChatBubble('system', '智者正在思考...');
+
+      fetch(`${API_BASE}/chat`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: msg })
+      })
+      .then(r => r.json())
+      .then(data => {
+        // Remove "thinking" message
+        const msgs = document.getElementById('chat-history');
+        const last = msgs.lastElementChild;
+        if (last && last.classList.contains('system')) last.remove();
+
+        self.addChatBubble('npc', data.reply);
+        self.hideWiseDialogue();
+        self.showWiseDialogueText(data.reply);
+        sending = false;
+      })
+      .catch(() => {
+        const msgs = document.getElementById('chat-history');
+        const last = msgs.lastElementChild;
+        if (last && last.classList.contains('system')) last.remove();
+        self.addChatBubble('npc', '（智者似乎走神了...）');
+        sending = false;
       });
+    };
 
-      // Store reference for interaction
+    const onKey = (e) => {
+      if (e.key === 'Enter') sendMessage();
+      if (e.key === 'Escape') self.closeChat();
+      e.stopPropagation();
+    };
+
+    const onClick = () => sendMessage();
+
+    inputEl.addEventListener('keydown', onKey);
+    sendBtn.addEventListener('click', onClick);
+
+    this._chatCleanup = () => {
+      inputEl.removeEventListener('keydown', onKey);
+      sendBtn.removeEventListener('click', onClick);
+    };
+  }
+
+  closeChat() {
+    this.chatOpen = false;
+    document.getElementById('chat-overlay').style.display = 'none';
+    this.input.keyboard.enabled = true;
+  }
+
+  showWiseDialogueText(text) {
+    this.hideWiseDialogue();
+    const nx = this.wiseNPCPos.x;
+    const ny = this.wiseNPCPos.y;
+
+    this.wiseDialogueGroup = [];
+
+    // Truncate for bubble display — max 40 chars, full text in chat panel
+    const maxChars = 40;
+    const displayText = text.length > maxChars ? text.substring(0, maxChars) + '...' : text;
+
+    const maxW = 200;
+    const t = this.add.text(0, 0, displayText, {
+      fontSize: '11px', color: '#333333', fontFamily: 'sans-serif',
+      lineSpacing: 5, wordWrap: { width: maxW, useAdvancedWrap: true }
+    });
+    const textW = Math.min(t.width, maxW);
+    const textH = t.height;
+
+    const padX = 12, padY = 8;
+    const bubbleW = textW + padX * 2;
+    const bubbleH = textH + padY * 2;
+    const bx = nx + 40;
+    const by = ny - bubbleH - 30;
+
+    t.setPosition(bx + padX, by + padY);
+    t.setDepth(10000);
+    this.wiseDialogueGroup.push(t);
+
+    const bg = this.add.graphics();
+    bg.fillStyle(0xffffff, 0.95);
+    bg.fillRoundedRect(bx, by, bubbleW, bubbleH, 10);
+    bg.lineStyle(2, 0x8d6e63, 0.5);
+    bg.strokeRoundedRect(bx, by, bubbleW, bubbleH, 10);
+    bg.fillStyle(0xffffff, 0.95);
+    bg.fillTriangle(bx + 10, by + bubbleH, bx + 20, by + bubbleH, bx + 6, by + bubbleH + 10);
+    bg.setDepth(9999);
+    this.wiseDialogueGroup.push(bg);
+  }
+
+  showWiseDialogue() {
+    const quote = this.wiseQuotes[Math.floor(Math.random() * this.wiseQuotes.length)];
+    this.showWiseDialogueText(quote);
+  }
+
+  hideWiseDialogue() {
+    if (this.wiseDialogueGroup) {
+      this.wiseDialogueGroup.forEach(obj => obj.destroy());
+      this.wiseDialogueGroup = null;
+    }
+  }
+
+  // Scan texture to find non-transparent pixel bounding box (cached)
+  getContentBounds(key) {
+    if (!this._contentBoundsCache) this._contentBoundsCache = {};
+    if (this._contentBoundsCache[key]) return this._contentBoundsCache[key];
+
+    const tex = this.textures.get(key);
+    const src = tex.getSourceImage();
+    const canvas = document.createElement('canvas');
+    canvas.width = src.width;
+    canvas.height = src.height;
+    const ctx = canvas.getContext('2d');
+    ctx.drawImage(src, 0, 0);
+    const imgData = ctx.getImageData(0, 0, src.width, src.height);
+    const data = imgData.data;
+
+    let minX = src.width, maxX = 0, minY = src.height, maxY = 0;
+    for (let py = 0; py < src.height; py++) {
+      for (let px = 0; px < src.width; px++) {
+        const alpha = data[(py * src.width + px) * 4 + 3];
+        if (alpha > 10) {
+          if (px < minX) minX = px;
+          if (px > maxX) maxX = px;
+          if (py < minY) minY = py;
+          if (py > maxY) maxY = py;
+        }
+      }
+    }
+    const bounds = {
+      x: minX, y: minY,
+      w: maxX - minX + 1, h: maxY - minY + 1,
+      imgW: src.width, imgH: src.height
+    };
+    this._contentBoundsCache[key] = bounds;
+    return bounds;
+  }
+
+  placeSprite(key, x, y, scale, noCollide) {
+    const sc = scale || 1;
+    const s = this.add.sprite(x, y, key).setScale(sc).setOrigin(0.5, 1);
+    this.mainLayer.add(s);
+    this.depthObjects.push(s);
+
+    // Compute content bounds for both sortY and collision
+    const b = this.getContentBounds(key);
+    const worldContentX = x - (b.imgW * sc / 2) + (b.x * sc);
+    const worldContentY = y - (b.imgH * sc) + (b.y * sc);
+    const worldContentW = b.w * sc;
+    const worldContentH = b.h * sc;
+    const contentBottom = worldContentY + worldContentH;
+
+    // Sort by actual content bottom, not image bottom
+    s.sortY = contentBottom;
+
+    if (!noCollide) {
+      const collH = worldContentH * 0.5;
+      this.colliders.push({
+        x: worldContentX,
+        y: contentBottom - collH,
+        w: worldContentW,
+        h: collH
+      });
+    }
+    return s;
+  }
+
+  addText(x, y, text, color, size) {
+    const t = this.add.text(x, y, text, {
+      fontSize: size || '12px', color: color || '#aaa', fontFamily: 'monospace'
+    }).setOrigin(0.5);
+    t.sortY = -9999;
+    this.mainLayer.add(t);
+  }
+
+  // ─── Server racks ───
+  drawServerRacks() {
+    const servers = this.serverData.servers || [];
+    const rackKeys = ['off_server1', 'off_server2', 'off_server3'];
+    servers.forEach((srv, i) => {
+      const x = ROOM_X + 120 + (i % 4) * 180;
+      const y = i < 4 ? ROOM_Y + 220 : ROOM_Y + 420;
+
+      // Use real server rack sprite
+      const rackKey = rackKeys[i % rackKeys.length];
+      const rackScale = 1.8;
+      const rack = this.add.sprite(x, y, rackKey).setScale(rackScale).setOrigin(0.5, 1);
+      rack.sortY = y;
       rack.setInteractive();
       rack.serverInfo = srv;
       rack.setData('type', 'server');
+      this.mainLayer.add(rack);
+      this.depthObjects.push(rack);
+      // Collision box from content bounds
+      const rb = this.getContentBounds(rackKey);
+      const rwcX = x - (rb.imgW * rackScale / 2) + (rb.x * rackScale);
+      const rwcY = y - (rb.imgH * rackScale) + (rb.y * rackScale);
+      const rwcW = rb.w * rackScale;
+      const rwcH = rb.h * rackScale;
+      const rcH = rwcH * 0.5;
+      this.colliders.push({ x: rwcX, y: rwcY + rwcH - rcH, w: rwcW, h: rcH });
+
+      // GPU utilization bar overlay
+      const gpus = srv.gpus || [];
+      const totalGpus = gpus.length;
+      const usedGpus = gpus.filter(g => g.util > 10).length;
+      const pct = totalGpus > 0 ? usedGpus / totalGpus : 0;
+      const barW = 50;
+      const barY = y + 8;
+      const barBg = this.add.rectangle(x, barY, barW, 6, 0x333333);
+      barBg.sortY = y + 1;
+      this.mainLayer.add(barBg);
+      if (pct > 0) {
+        const fillColor = pct > 0.9 ? 0xef5350 : pct > 0.6 ? 0xffd54f : 0x4caf50;
+        const fill = this.add.rectangle(x - barW/2 + (pct*barW)/2, barY, pct * barW, 6, fillColor);
+        fill.sortY = y + 1;
+        this.mainLayer.add(fill);
+      }
+
+      // Name & model
+      const rackH = rack.height * rackScale;
+      const nameT = this.add.text(x, y - rackH - 8, srv.name, {
+        fontSize: '11px', color: '#ffffff', fontFamily: 'monospace', fontStyle: 'bold',
+        backgroundColor: '#00000088', padding: { x: 4, y: 2 }
+      }).setOrigin(0.5);
+      nameT.sortY = y;
+      this.mainLayer.add(nameT);
+
+      const modelT = this.add.text(x, y - rackH + 6, srv.gpu_model, {
+        fontSize: '8px', color: '#999', fontFamily: 'monospace'
+      }).setOrigin(0.5);
+      modelT.sortY = y;
+      this.mainLayer.add(modelT);
+
+      // GPU count + temp below bar
+      const avgTemp = totalGpus > 0 ? Math.round(gpus.reduce((s, g) => s + g.temp, 0) / totalGpus) : 0;
+      const tempColor = avgTemp >= 80 ? '#ef5350' : avgTemp >= 70 ? '#ffd54f' : '#4caf50';
+
+      const info = this.add.text(x, y + 20, `${usedGpus}/${totalGpus} GPU  ${avgTemp}°C`, {
+        fontSize: '9px', color: tempColor, fontFamily: 'monospace'
+      }).setOrigin(0.5);
+      info.sortY = y + 1;
+      this.mainLayer.add(info);
+
+      // Status dot
+      const statusColors = { normal: 0x4caf50, busy: 0xffd54f, error: 0xef5350, offline: 0x666666 };
+      const dot = this.add.circle(x + rackCW/2 + 4, y - rackH - 6, 4, statusColors[srv.status] || 0x666666);
+      this.tweens.add({ targets: dot, alpha: 0.3, duration: 600, yoyo: true, repeat: -1 });
+      dot.sortY = y;
+      this.mainLayer.add(dot);
     });
   }
 
-  // ─── Draw agent NPCs ───
+  // ─── Agent NPCs ───
   drawAgents() {
-    // Clear existing
-    this.agentGroup.removeAll(true);
+    // Remove old NPCs
+    const keep = [this.playerBody, this.playerShadow];
+    const toRemove = [];
+    this.mainLayer.each(c => {
+      if (c._isNPC) toRemove.push(c);
+    });
+    toRemove.forEach(c => { this.mainLayer.remove(c); c.destroy(); });
     this.agentSprites = {};
 
-    const roomAgents = this.agents.filter(a => {
-      const agentRoom = a.room || 'lobby';
-      return agentRoom === this.currentRoom;
-    });
-
-    // Position agents in room
-    const positions = this.getAgentPositions(roomAgents.length);
+    const roomAgents = this.agents.filter(a => (a.room || 'lobby') === this.currentRoom);
 
     roomAgents.forEach((agent, i) => {
-      const pos = positions[i];
-      const texKey = 'npc_' + (agent.state || 'idle');
+      const ax = ROOM_X + 150 + (i % 4) * 160;
+      const ay = ROOM_Y + 250 + Math.floor(i / 4) * 100;
 
-      const sprite = this.add.sprite(pos.x, pos.y, texKey).setScale(2);
-      this.agentGroup.add(sprite);
+      const container = this.add.container(ax, ay);
+      container._isNPC = true;
+      container.sortY = ay;
 
-      // Name label
-      const name = this.add.text(pos.x, pos.y - 24, agent.name || agent.id, {
-        fontSize: '9px', color: '#ffffff', fontFamily: 'monospace',
-        backgroundColor: '#00000088', padding: { x: 3, y: 1 }
+      // Shadow
+      const shadow = this.add.ellipse(0, 0, 28, 10, 0x000000, 0.25);
+      container.add(shadow);
+
+      // Character sprite — alternate Fish and Yellow for NPCs
+      const npcType = i % 2 === 0 ? 'fish' : 'yellow';
+      const animKey = npcType + '_idle_anim';
+      const sprite = this.add.sprite(0, -20, npcType + '_idle').setScale(3);
+      sprite.play(animKey);
+      container.add(sprite);
+
+
+      // Name tag (bubble style)
+      const nameBg = this.add.graphics();
+      const nameText = agent.name || agent.id;
+      const nameW = nameText.length * 7 + 12;
+      nameBg.fillStyle(0x000000, 0.6);
+      nameBg.fillRoundedRect(-nameW/2, -50, nameW, 16, 6);
+      container.add(nameBg);
+      const nameLabel = this.add.text(0, -42, nameText, {
+        fontSize: '9px', color: '#ffffff', fontFamily: 'monospace'
       }).setOrigin(0.5);
-      this.agentGroup.add(name);
+      container.add(nameLabel);
 
-      // State bubble
-      const detail = agent.detail || agent.state;
-      const bubble = this.add.text(pos.x, pos.y - 38, detail, {
-        fontSize: '7px', color: '#cccccc', fontFamily: 'monospace',
-        backgroundColor: '#33333399', padding: { x: 3, y: 1 },
-        wordWrap: { width: 100 }
-      }).setOrigin(0.5);
-      this.agentGroup.add(bubble);
+      // Detail bubble
+      const detail = agent.detail || agent.state || '';
+      if (detail) {
+        const detailW = Math.min(detail.length * 6 + 12, 120);
+        const detBg = this.add.graphics();
+        detBg.fillStyle(0x333333, 0.7);
+        detBg.fillRoundedRect(-detailW/2, -68, detailW, 14, 5);
+        // Little triangle
+        detBg.fillStyle(0x333333, 0.7);
+        detBg.fillTriangle(0, -54, -4, -54, 0, -50);
+        container.add(detBg);
+        const detLabel = this.add.text(0, -61, detail, {
+          fontSize: '7px', color: '#ccc', fontFamily: 'monospace'
+        }).setOrigin(0.5);
+        container.add(detLabel);
+      }
 
-      // Idle animation
-      this.tweens.add({
-        targets: sprite, y: pos.y - 3, duration: 1000 + Math.random()*500,
-        yoyo: true, repeat: -1, ease: 'Sine.easeInOut'
-      });
+      this.mainLayer.add(container);
+      this.depthObjects.push(container);
 
-      sprite.agentInfo = agent;
-      sprite.setInteractive();
-      sprite.setData('type', 'agent');
-      this.agentSprites[agent.id] = sprite;
+      container.agentInfo = agent;
+      container.npcX = ax;
+      container.npcY = ay;
+      this.agentSprites[agent.id] = container;
     });
   }
 
-  getAgentPositions(count) {
-    const positions = [];
-    const startX = 160;
-    const startY = 260;
-    const gap = 100;
-    for (let i = 0; i < count; i++) {
-      positions.push({
-        x: startX + (i % 4) * gap,
-        y: startY + Math.floor(i / 4) * 80
-      });
-    }
-    return positions;
-  }
+  // ─── UI ───
+  drawUI() {
+    this.uiLayer.removeAll(true);
+    const room = ROOMS[this.currentRoom];
 
-  // ─── Minimap ───
-  drawMinimap() {
-    if (this.minimapGroup) this.minimapGroup.removeAll(true);
-    this.minimapGroup = this.add.container(0, 0).setDepth(300);
+    // Room label (top left, styled)
+    const labelBg = this.add.graphics();
+    labelBg.fillStyle(0x000000, 0.5);
+    labelBg.fillRoundedRect(12, 8, 180, 36, 10);
+    this.uiLayer.add(labelBg);
+    const label = this.add.text(22, 16, `${room.icon}  ${room.name}`, {
+      fontSize: '18px', color: '#ffffff', fontFamily: 'monospace'
+    });
+    this.uiLayer.add(label);
 
-    const mapX = ROOM_W - 130;
-    const mapY = 10;
-    const cellW = 28;
-    const cellH = 20;
+    // Minimap (top right)
+    const mapX = CANVAS_W - 160, mapY = 10;
+    const cellW = 34, cellH = 26;
 
-    // Background
-    const bg = this.add.rectangle(mapX + 50, mapY + 50, 120, 100, 0x000000, 0.6);
-    this.minimapGroup.add(bg);
+    const mapBg = this.add.graphics();
+    mapBg.fillStyle(0x000000, 0.5);
+    mapBg.fillRoundedRect(mapX - 8, mapY - 4, 155, 110, 10);
+    this.uiLayer.add(mapBg);
 
-    // Room positions on minimap
     const layout = {
-      workspace:  { gx: 0, gy: 0 },
-      lobby:      { gx: 1, gy: 0 },
-      debug_room: { gx: 2, gy: 0 },
-      lab:        { gx: 0, gy: 1 },
-      lounge:     { gx: 1, gy: 1 },
-      server:     { gx: 1, gy: 2 },
+      lobby:      { gx: 0, gy: 0 },
+      server:     { gx: 0, gy: 1 },
     };
 
     for (const [id, pos] of Object.entries(layout)) {
-      const rx = mapX + pos.gx * (cellW + 4) + 10;
-      const ry = mapY + pos.gy * (cellH + 4) + 10;
-      const color = id === this.currentRoom ? 0x4fc3f7 : 0x555555;
-      const cell = this.add.rectangle(rx + cellW/2, ry + cellH/2, cellW, cellH, color);
-      this.minimapGroup.add(cell);
+      const rx = mapX + pos.gx * (cellW + 6);
+      const ry = mapY + pos.gy * (cellH + 6);
+      const isCurrent = id === this.currentRoom;
+
+      const cellBg = this.add.graphics();
+      cellBg.fillStyle(isCurrent ? 0x4fc3f7 : 0x555555, isCurrent ? 0.7 : 0.3);
+      cellBg.fillRoundedRect(rx, ry, cellW, cellH, 5);
+      if (isCurrent) { cellBg.lineStyle(2, 0x4fc3f7, 0.8); cellBg.strokeRoundedRect(rx, ry, cellW, cellH, 5); }
+      this.uiLayer.add(cellBg);
 
       const icon = this.add.text(rx + cellW/2, ry + cellH/2, ROOMS[id].icon, {
-        fontSize: '10px'
+        fontSize: '12px'
       }).setOrigin(0.5);
-      this.minimapGroup.add(icon);
+      this.uiLayer.add(icon);
     }
 
     // Agent dots on minimap
@@ -594,64 +762,44 @@ class MainScene extends Phaser.Scene {
       const agentRoom = agent.room || 'lobby';
       const pos = layout[agentRoom];
       if (!pos) return;
-      const rx = mapX + pos.gx * (cellW + 4) + 10;
-      const ry = mapY + pos.gy * (cellH + 4) + 10;
+      const rx = mapX + pos.gx * (cellW + 6);
+      const ry = mapY + pos.gy * (cellH + 6);
       const dot = this.add.circle(
-        rx + 4 + Math.random() * (cellW - 8),
-        ry + 4 + Math.random() * (cellH - 8),
-        2, 0xff8a65
+        rx + 6 + Math.random() * (cellW - 12),
+        ry + 6 + Math.random() * (cellH - 12),
+        2.5, 0xff8a65
       );
-      this.minimapGroup.add(dot);
+      this.uiLayer.add(dot);
     });
+
+    // Controls hint
+    const hint = this.add.text(CANVAS_W / 2, CANVAS_H - 16, 'WASD 移动  |  SPACE 交互', {
+      fontSize: '11px', color: '#555', fontFamily: 'monospace'
+    }).setOrigin(0.5);
+    this.uiLayer.add(hint);
   }
 
-  // ─── Room label ───
-  drawRoomLabel() {
-    if (this.roomLabel) this.roomLabel.destroy();
-    const room = ROOMS[this.currentRoom];
-    this.roomLabel = this.add.text(16, 12, `${room.icon} ${room.name}`, {
-      fontSize: '16px', color: '#ffffff', fontFamily: 'monospace',
-      backgroundColor: '#00000088', padding: { x: 6, y: 3 }
-    }).setDepth(300);
-  }
-
-  // ─── Info panel (space key interaction) ───
+  // ─── Info panel ───
   showInfoPanel(data) {
     this.hideInfoPanel();
-
-    const panelW = 300;
-    const panelH = 200;
-    const px = ROOM_W/2 - panelW/2;
-    const py = ROOM_H/2 - panelH/2;
-
     this.infoPanel = this.add.container(0, 0).setDepth(500);
 
-    // Dim overlay
-    const overlay = this.add.rectangle(ROOM_W/2, ROOM_H/2, ROOM_W, ROOM_H, 0x000000, 0.5);
+    const overlay = this.add.rectangle(CANVAS_W/2, CANVAS_H/2, CANVAS_W, CANVAS_H, 0x000000, 0.5);
     overlay.setInteractive();
     this.infoPanel.add(overlay);
 
-    // Panel bg
-    const bg = this.add.rectangle(ROOM_W/2, ROOM_H/2, panelW, panelH, 0x1a1a2e);
+    const panelW = 340, panelH = 240;
+    const bg = this.add.graphics();
+    bg.fillStyle(0x1a1a2e, 0.95);
+    bg.fillRoundedRect(CANVAS_W/2 - panelW/2, CANVAS_H/2 - panelH/2, panelW, panelH, 12);
+    bg.lineStyle(2, 0x4fc3f7);
+    bg.strokeRoundedRect(CANVAS_W/2 - panelW/2, CANVAS_H/2 - panelH/2, panelW, panelH, 12);
     this.infoPanel.add(bg);
-    const border = this.add.rectangle(ROOM_W/2, ROOM_H/2, panelW, panelH);
-    border.setStrokeStyle(2, 0x4fc3f7);
-    this.infoPanel.add(border);
 
+    let content = '';
     if (data.type === 'agent') {
       const a = data.info;
-      const lines = [
-        `${a.name || a.id}`,
-        ``,
-        `状态: ${a.state || 'unknown'}`,
-        `详情: ${a.detail || '-'}`,
-        `更新: ${a.updated_at || '-'}`,
-      ];
-      const text = this.add.text(ROOM_W/2, ROOM_H/2, lines.join('\n'), {
-        fontSize: '12px', color: '#ffffff', fontFamily: 'monospace',
-        align: 'center', lineSpacing: 6
-      }).setOrigin(0.5);
-      this.infoPanel.add(text);
+      content = `${a.name || a.id}\n\n状态: ${a.state}\n详情: ${a.detail || '-'}\n更新: ${a.updated_at || '-'}`;
     } else if (data.type === 'server') {
       const srv = data.info;
       let lines = [`${srv.name} (${srv.gpu_model})`, `状态: ${srv.status}`, ''];
@@ -665,179 +813,227 @@ class MainScene extends Phaser.Scene {
         lines.push('', '--- Jobs ---');
         srv.jobs.forEach(j => lines.push(`${j.name} ${j.runtime}/${j.wall_time}`));
       }
-      const text = this.add.text(ROOM_W/2, ROOM_H/2, lines.join('\n'), {
-        fontSize: '9px', color: '#88ccff', fontFamily: 'monospace',
-        align: 'left', lineSpacing: 3
-      }).setOrigin(0.5);
-      this.infoPanel.add(text);
+      content = lines.join('\n');
     }
 
-    // Close hint
-    const hint = this.add.text(ROOM_W/2, ROOM_H/2 + panelH/2 - 16, '按 SPACE 关闭', {
-      fontSize: '10px', color: '#666666', fontFamily: 'monospace'
+    const text = this.add.text(CANVAS_W/2, CANVAS_H/2 - 10, content, {
+      fontSize: data.type === 'server' ? '9px' : '12px',
+      color: data.type === 'server' ? '#88ccff' : '#ffffff',
+      fontFamily: 'monospace', align: 'center', lineSpacing: 4
+    }).setOrigin(0.5);
+    this.infoPanel.add(text);
+
+    const hint = this.add.text(CANVAS_W/2, CANVAS_H/2 + panelH/2 - 20, '按 SPACE 关闭', {
+      fontSize: '10px', color: '#666', fontFamily: 'monospace'
     }).setOrigin(0.5);
     this.infoPanel.add(hint);
   }
 
   hideInfoPanel() {
-    if (this.infoPanel) {
-      this.infoPanel.removeAll(true);
-      this.infoPanel.destroy();
-      this.infoPanel = null;
-    }
+    if (this.infoPanel) { this.infoPanel.removeAll(true); this.infoPanel.destroy(); this.infoPanel = null; }
   }
 
-  // ─── API fetches ───
+  // ─── API ───
   fetchAgents() {
-    fetch(`${API_BASE}/agents`)
-      .then(r => r.json())
-      .then(data => {
+    fetch(`${API_BASE}/agents`).then(r => r.json()).then(data => {
+      const newJson = JSON.stringify(data);
+      if (newJson !== this._lastAgentJson) {
+        this._lastAgentJson = newJson;
         this.agents = data;
-        this.drawAgents();
-        this.drawMinimap();
-      })
-      .catch(() => {});
+        // this.drawAgents();
+        this.drawUI();
+      }
+    }).catch(() => {});
   }
 
   fetchServerStatus() {
-    fetch(`${API_BASE}/server-status`)
-      .then(r => r.json())
-      .then(data => {
+    fetch(`${API_BASE}/server-status`).then(r => r.json()).then(data => {
+      const newJson = JSON.stringify(data);
+      if (newJson !== this._lastServerJson) {
+        this._lastServerJson = newJson;
         this.serverData = data;
-        if (this.currentRoom === 'server') {
-          this.drawServerRacks();
-        }
-      })
-      .catch(() => {});
+        if (this.currentRoom === 'server') this.drawServerRacks();
+      }
+    }).catch(() => {});
   }
 
-  // ─── Update loop ───
+  // ═══════════════════════════════════════════════════════════
+  //  Update
+  // ═══════════════════════════════════════════════════════════
   update() {
     if (this.transitioning) return;
 
-    // Info panel open: only handle close
+    if (this.chatOpen) return; // chat is open, game paused
+
     if (this.infoPanel) {
-      if (Phaser.Input.Keyboard.JustDown(this.spaceKey)) {
-        this.hideInfoPanel();
-      }
+      if (Phaser.Input.Keyboard.JustDown(this.spaceKey)) this.hideInfoPanel();
       return;
     }
 
-    // ─── Player movement ───
-    const speed = 3;
+    // Movement (screen-relative: W=up, S=down, A=left, D=right)
+    const speed = 6;
     let vx = 0, vy = 0;
     if (this.cursors.left.isDown || this.wasd.A.isDown) vx = -speed;
     if (this.cursors.right.isDown || this.wasd.D.isDown) vx = speed;
     if (this.cursors.up.isDown || this.wasd.W.isDown) vy = -speed;
     if (this.cursors.down.isDown || this.wasd.S.isDown) vy = speed;
 
-    // Walk animation toggle
+    // Animate
     if (vx !== 0 || vy !== 0) {
-      const frame = Math.floor(this.time.now / 200) % 2;
-      this.player.setTexture('player_walk_' + frame);
-      if (vx < 0) this.player.setFlipX(true);
-      else if (vx > 0) this.player.setFlipX(false);
+      if (this.playerBody.anims.currentAnim?.key !== 'player_run') {
+        this.playerBody.play('player_run');
+      }
+      if (vx < 0) this.playerBody.setFlipX(true);
+      else if (vx > 0) this.playerBody.setFlipX(false);
     } else {
-      this.player.setTexture('player');
+      if (this.playerBody.anims.currentAnim?.key !== 'player_idle') {
+        this.playerBody.play('player_idle');
+      }
     }
 
-    let nx = this.player.x + vx;
-    let ny = this.player.y + vy;
+    let nx = this.playerX + vx;
+    let ny = this.playerY + vy;
 
-    // Clamp to room bounds, but allow passage through doors
+    // Door checks
     const adj = ADJACENCY[this.currentRoom] || {};
-    const inDoorH = (nx > ROOM_W/2 - DOOR_SIZE/2 && nx < ROOM_W/2 + DOOR_SIZE/2); // near horizontal door
-    const inDoorV = (ny > ROOM_H/2 - DOOR_SIZE/2 && ny < ROOM_H/2 + DOOR_SIZE/2); // near vertical door
+    const cx = ROOM_X + ROOM_W / 2;
+    const cy = ROOM_Y + ROOM_H / 2;
 
-    const minX = (adj.left && inDoorV) ? 0 : WALL_THICK + 8;
-    const maxX = (adj.right && inDoorV) ? ROOM_W : ROOM_W - WALL_THICK - 8;
-    const minY = (adj.up && inDoorH) ? 0 : WALL_THICK + 8;
-    const maxY = (adj.down && inDoorH) ? ROOM_H : ROOM_H - WALL_THICK - 8;
-
-    nx = Phaser.Math.Clamp(nx, minX, maxX);
-    ny = Phaser.Math.Clamp(ny, minY, maxY);
-
-    this.player.setPosition(nx, ny);
-
-    // ─── Door transitions ───
-    for (const [dir, targetRoom] of Object.entries(adj)) {
-      let shouldTransition = false;
-      switch(dir) {
-        case 'up':    shouldTransition = ny <= 4 && inDoorH; break;
-        case 'down':  shouldTransition = ny >= ROOM_H - 4 && inDoorH; break;
-        case 'left':  shouldTransition = nx <= 4 && inDoorV; break;
-        case 'right': shouldTransition = nx >= ROOM_W - 4 && inDoorV; break;
+    for (const [dir, target] of Object.entries(adj)) {
+      let trigger = false;
+      const inDoorH = Math.abs(nx - cx) < DOOR_W / 2;
+      const inDoorV = Math.abs(ny - cy) < DOOR_W / 2;
+      switch (dir) {
+        case 'up':    trigger = ny < ROOM_Y && inDoorH; break;
+        case 'down':  trigger = ny > ROOM_Y + ROOM_H && inDoorH; break;
+        case 'left':  trigger = nx < ROOM_X && inDoorV; break;
+        case 'right': trigger = nx > ROOM_X + ROOM_W && inDoorV; break;
       }
-      if (shouldTransition) {
-        this.transitionToRoom(targetRoom, dir);
+      if (trigger) {
+        this.transitioning = true;
+        this.cameras.main.fadeOut(200, 0, 0, 0);
+        this.cameras.main.once('camerafadeoutcomplete', () => {
+          this.drawRoom(target, dir);
+          this.cameras.main.fadeIn(200, 0, 0, 0);
+          this.cameras.main.once('camerafadeincomplete', () => { this.transitioning = false; });
+        });
         return;
       }
     }
 
-    // ─── Space key: interact with nearest agent or server ───
-    if (Phaser.Input.Keyboard.JustDown(this.spaceKey)) {
-      // Check agents
-      let closest = null;
-      let closestDist = 60;
+    // Clamp
+    const inDoorH = Math.abs(nx - cx) < DOOR_W / 2;
+    const inDoorV = Math.abs(ny - cy) < DOOR_W / 2;
+    const minX = (adj.left && inDoorV) ? ROOM_X - 40 : ROOM_X + 20;
+    const maxX = (adj.right && inDoorV) ? ROOM_X + ROOM_W + 40 : ROOM_X + ROOM_W - 20;
+    const minY = (adj.up && inDoorH) ? ROOM_Y - 40 : ROOM_Y + 20;
+    const maxY = (adj.down && inDoorH) ? ROOM_Y + ROOM_H + 40 : ROOM_Y + ROOM_H - 20;
 
-      for (const [id, sprite] of Object.entries(this.agentSprites)) {
-        const d = Phaser.Math.Distance.Between(nx, ny, sprite.x, sprite.y);
-        if (d < closestDist) {
-          closestDist = d;
-          closest = { type: 'agent', info: sprite.agentInfo };
-        }
+    nx = Phaser.Math.Clamp(nx, minX, maxX);
+    ny = Phaser.Math.Clamp(ny, minY, maxY);
+
+    // ─── Collision with furniture ───
+    // Player foot position: container y is roughly at waist, feet are ~20px below
+    const footOff = 20;
+    const fx = nx, fy = ny + footOff; // foot center
+    const pw = 14, ph = 8; // player foot hitbox half-sizes
+    for (const c of this.colliders) {
+      if (fx + pw > c.x && fx - pw < c.x + c.w && fy + ph > c.y && fy - ph < c.y + c.h) {
+        const overlapL = (fx + pw) - c.x;
+        const overlapR = (c.x + c.w) - (fx - pw);
+        const overlapT = (fy + ph) - c.y;
+        const overlapB = (c.y + c.h) - (fy - ph);
+        const minOverlap = Math.min(overlapL, overlapR, overlapT, overlapB);
+        if (minOverlap === overlapL) nx = c.x - pw - footOff * 0;
+        else if (minOverlap === overlapR) nx = c.x + c.w + pw;
+        else if (minOverlap === overlapT) ny = c.y - ph - footOff;
+        else ny = c.y + c.h + ph - footOff;
+      }
+    }
+
+    this.playerX = nx;
+    this.playerY = ny;
+    this.playerBody.setPosition(nx, ny - 16);
+    this.playerShadow.setPosition(nx, ny + 4);
+    this.playerBody.sortY = ny + 20; // sort by foot position
+
+    // Wise NPC proximity check
+    this.updateWiseNPC(nx, ny);
+
+    // ─── Debug toggle (G key) ───
+    if (Phaser.Input.Keyboard.JustDown(this.debugKey)) {
+      this.debugMode = !this.debugMode;
+      this.debugLayer.setVisible(this.debugMode);
+    }
+    if (this.debugMode) {
+      this.debugGfx.clear();
+      // Draw walkable area in green
+      this.debugGfx.fillStyle(0x00ff00, 0.15);
+      this.debugGfx.fillRect(ROOM_X, ROOM_Y, ROOM_W, ROOM_H);
+      // Draw colliders in red
+      this.debugGfx.fillStyle(0xff0000, 0.35);
+      for (const c of this.colliders) {
+        this.debugGfx.fillRect(c.x, c.y, c.w, c.h);
+      }
+      // Draw collider outlines
+      this.debugGfx.lineStyle(1, 0xff0000, 0.8);
+      for (const c of this.colliders) {
+        this.debugGfx.strokeRect(c.x, c.y, c.w, c.h);
+      }
+      // Player foot position (collision point)
+      const dfx = nx, dfy = ny + 20;
+      this.debugGfx.fillStyle(0xffff00, 0.9);
+      this.debugGfx.fillCircle(dfx, dfy, 4);
+      // Player foot hitbox
+      this.debugGfx.lineStyle(2, 0xffff00, 0.8);
+      this.debugGfx.strokeRect(dfx - 14, dfy - 8, 28, 16);
+    }
+
+    // ─── Y-depth sort everything in mainLayer ───
+    // Container.sort() reorders the internal child list = actual render order
+    this.mainLayer.sort('sortY', (a, b) => {
+      return (a.sortY ?? a.y ?? 0) - (b.sortY ?? b.y ?? 0);
+    });
+
+    // ─── Space interaction ───
+    if (Phaser.Input.Keyboard.JustDown(this.spaceKey)) {
+      // Check wise NPC first
+      if (this.wiseNPCPos && this.wiseDialogueShown) {
+        this.openChat();
+        return;
       }
 
-      // Check server racks
-      if (this.currentRoom === 'server' && this.serverRackGroup) {
-        this.serverRackGroup.each(child => {
+      let closest = null;
+      let closestDist = 80;
+
+      for (const [id, container] of Object.entries(this.agentSprites)) {
+        const d = Phaser.Math.Distance.Between(nx, ny, container.npcX, container.npcY);
+        if (d < closestDist) { closestDist = d; closest = { type: 'agent', info: container.agentInfo }; }
+      }
+
+      if (this.currentRoom === 'server') {
+        this.mainLayer.each(child => {
           if (child.getData && child.getData('type') === 'server') {
-            const d = Phaser.Math.Distance.Between(nx, ny, child.x, child.y);
-            if (d < closestDist) {
-              closestDist = d;
-              closest = { type: 'server', info: child.serverInfo };
-            }
+            const d = Phaser.Math.Distance.Between(nx, ny, child.x || 0, child.y || 0);
+            if (d < closestDist) { closestDist = d; closest = { type: 'server', info: child.serverInfo }; }
           }
         });
       }
 
-      if (closest) {
-        this.showInfoPanel(closest);
-      }
+      if (closest) this.showInfoPanel(closest);
     }
-  }
-
-  // ─── Room transition ───
-  transitionToRoom(targetRoom, fromDir) {
-    this.transitioning = true;
-
-    // Fade out
-    this.cameras.main.fadeOut(200, 0, 0, 0);
-    this.cameras.main.once('camerafadeoutcomplete', () => {
-      this.drawRoom(targetRoom, fromDir);
-      this.cameras.main.fadeIn(200, 0, 0, 0);
-      this.cameras.main.once('camerafadeincomplete', () => {
-        this.transitioning = false;
-      });
-    });
   }
 }
 
-
-// ═══════════════════════════════════════════════════════════════
-//  Game Config
 // ═══════════════════════════════════════════════════════════════
 const config = {
   type: Phaser.AUTO,
-  width: ROOM_W,
-  height: ROOM_H,
+  width: CANVAS_W,
+  height: CANVAS_H,
   parent: 'game-container',
   pixelArt: true,
-  backgroundColor: '#1a1a2e',
-  scale: {
-    mode: Phaser.Scale.FIT,
-    autoCenter: Phaser.Scale.CENTER_BOTH,
-  },
+  backgroundColor: '#2d3a2d',
+  scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
   scene: [MainScene],
 };
 

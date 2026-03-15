@@ -7,6 +7,7 @@ from flask_cors import CORS
 from datetime import datetime, timezone
 import json
 import os
+import subprocess
 
 app = Flask(__name__, static_folder='../frontend', static_url_path='')
 CORS(app)
@@ -18,12 +19,12 @@ SERVER_STATE_FILE = os.path.join(STATE_DIR, 'server-state.json')
 
 # --- State → Room mapping ---
 STATE_TO_ROOM = {
-    'idle': 'lounge',
-    'writing': 'workspace',
-    'executing': 'workspace',
-    'researching': 'lab',
-    'syncing': 'lab',
-    'error': 'debug_room',
+    'idle': 'lobby',
+    'writing': 'lobby',
+    'executing': 'lobby',
+    'researching': 'lobby',
+    'syncing': 'lobby',
+    'error': 'lobby',
 }
 
 def read_json(path, default=None):
@@ -131,6 +132,53 @@ def set_server_status():
     data['updated_at'] = datetime.now(timezone.utc).isoformat()
     write_json(SERVER_STATE_FILE, data)
     return jsonify({'ok': True})
+
+
+# --- Chat API (calls Claude Code CLI) ---
+
+CHAT_HISTORY = []  # simple in-memory history for context
+
+@app.route('/chat', methods=['POST'])
+def chat():
+    """
+    Chat with the wise NPC via Claude Code CLI.
+    Body: { "message": "你好" }
+    Returns: { "reply": "..." }
+    """
+    data = request.get_json()
+    user_msg = data.get('message', '') if data else ''
+
+    CHAT_HISTORY.append(f"玩家: {user_msg}")
+    history_text = '\n'.join(CHAT_HISTORY[-10:])  # keep last 10 turns
+
+    system_prompt = (
+        "你是一个像素RPG游戏里的NPC智者。你住在Agent Team HQ办公室里。"
+        "你博学多识，说话简短有哲理，偶尔幽默，喜欢用编程和AI的比喻。"
+        "用中文回答，每次回复控制在1-3句话。不要用markdown格式。"
+        "不要重复之前说过的话。"
+    )
+
+    prompt = f"{system_prompt}\n\n对话历史:\n{history_text}\n\n请回复玩家最新的话，只输出你的回复内容，不要加任何前缀。"
+
+    try:
+        result = subprocess.run(
+            ['claude', '-p', prompt, '--output-format', 'json'],
+            capture_output=True, text=True, timeout=30
+        )
+        if result.returncode != 0:
+            return jsonify({'reply': '（智者沉默了一会儿）...我需要休息一下。', 'error': result.stderr}), 200
+
+        # Parse claude JSON output
+        output = json.loads(result.stdout)
+        reply = output.get('result', output.get('text', str(output)))
+
+        CHAT_HISTORY.append(f"智者: {reply}")
+        return jsonify({'reply': reply})
+
+    except subprocess.TimeoutExpired:
+        return jsonify({'reply': '（智者陷入了深深的思考...）'}), 200
+    except Exception as e:
+        return jsonify({'reply': f'（智者皱了皱眉）...{str(e)[:50]}'}), 200
 
 
 if __name__ == '__main__':

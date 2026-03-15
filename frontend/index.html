@@ -7,12 +7,69 @@
 <style>
   * { margin: 0; padding: 0; box-sizing: border-box; }
   body { background: #1a1a2e; display: flex; justify-content: center; align-items: center; height: 100vh; overflow: hidden; }
-  #game-container { image-rendering: pixelated; }
+  #game-container { image-rendering: pixelated; position: relative; }
   canvas { image-rendering: pixelated; }
+  #chat-overlay {
+    display: none; position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+    z-index: 1000; width: 560px;
+  }
+  #chat-box {
+    background: rgba(15,15,25,0.92); border: 2px solid #4fc3f7; border-radius: 14px;
+    padding: 18px 20px; color: #fff; font-family: 'Helvetica Neue', 'PingFang SC', sans-serif; font-size: 14px;
+    backdrop-filter: blur(8px);
+  }
+  #chat-box .npc-name { color: #ffd54f; font-weight: bold; margin-bottom: 10px; font-size: 15px; }
+  #chat-history {
+    max-height: 240px; overflow-y: auto; margin-bottom: 12px;
+    scrollbar-width: thin; scrollbar-color: #4fc3f7 transparent;
+  }
+  #chat-history::-webkit-scrollbar { width: 4px; }
+  #chat-history::-webkit-scrollbar-thumb { background: #4fc3f7; border-radius: 2px; }
+  .chat-msg { margin-bottom: 10px; line-height: 1.7; }
+  .chat-msg.user { text-align: right; }
+  .chat-msg .bubble {
+    display: inline-block; max-width: 85%; padding: 8px 14px; border-radius: 12px;
+    white-space: pre-wrap; word-break: break-word; font-size: 14px;
+  }
+  .chat-msg.user .bubble {
+    background: #2a4a6b; color: #e8f4fd; border-bottom-right-radius: 4px;
+  }
+  .chat-msg.npc .bubble {
+    background: #2d2d3d; color: #f0f0f0; border-bottom-left-radius: 4px;
+  }
+  .chat-msg.system .bubble {
+    background: transparent; color: #888; font-style: italic; font-size: 13px;
+  }
+  #chat-input-row { display: flex; gap: 8px; }
+  #chat-input {
+    flex: 1; background: #1a1a2a; border: 1px solid #444; border-radius: 8px;
+    color: #fff; padding: 10px 14px; font-family: 'Helvetica Neue', 'PingFang SC', sans-serif;
+    font-size: 14px; outline: none;
+  }
+  #chat-input:focus { border-color: #4fc3f7; }
+  #chat-input::placeholder { color: #666; }
+  #chat-send {
+    background: #4fc3f7; color: #000; border: none; border-radius: 8px;
+    padding: 10px 18px; font-family: 'Helvetica Neue', 'PingFang SC', sans-serif;
+    font-size: 14px; cursor: pointer; font-weight: 500;
+  }
+  #chat-send:hover { background: #81d4fa; }
+  #chat-close { color: #555; font-size: 12px; text-align: center; margin-top: 8px; }
 </style>
 </head>
 <body>
 <div id="game-container"></div>
+<div id="chat-overlay">
+  <div id="chat-box">
+    <div class="npc-name">🐟 智者</div>
+    <div id="chat-history"></div>
+    <div id="chat-input-row">
+      <input id="chat-input" type="text" placeholder="说点什么..." autocomplete="off" />
+      <button id="chat-send">发送</button>
+    </div>
+    <div id="chat-close">ESC 关闭</div>
+  </div>
+</div>
 <script src="https://cdn.jsdelivr.net/npm/phaser@3.80.1/dist/phaser.min.js"></script>
 <script src="game.js"></script>
 </body>
