@@ -96,8 +96,7 @@ class MainScene extends Phaser.Scene {
     this.playerY = ROOM_Y + ROOM_H / 2;
     this.playerShadow = this.add.ellipse(this.playerX, this.playerY + 4, 30, 10, 0x000000, 0.25);
     this.playerShadow.sortY = -99999; // shadow always behind
-    this.playerBody = this.add.sprite(this.playerX, this.playerY - 16, 'white_idle').setScale(3);
-    this.playerBody.play('player_idle');
+    this.playerBody = this.add.sprite(this.playerX, this.playerY - 16, 'white_idle', 0).setScale(3);
     this.mainLayer.add(this.playerShadow);
     this.mainLayer.add(this.playerBody);
 
@@ -278,8 +277,7 @@ class MainScene extends Phaser.Scene {
 
   placeWiseNPC(x, y) {
     // NPC sprite (Fish character)
-    this.wiseNPC = this.add.sprite(x, y - 16, 'fish_idle').setScale(3);
-    this.wiseNPC.play('fish_idle_anim');
+    this.wiseNPC = this.add.sprite(x, y - 16, 'fish_idle', 0).setScale(3);
     this.wiseNPC.sortY = y + 20;
     this.mainLayer.add(this.wiseNPC);
 
@@ -323,6 +321,11 @@ class MainScene extends Phaser.Scene {
   updateWiseNPC(px, py) {
     if (!this.wiseNPCPos) return;
     const dist = Phaser.Math.Distance.Between(px, py, this.wiseNPCPos.x, this.wiseNPCPos.y);
+
+    // NPC faces player when close
+    if (dist < 120 && this.wiseNPC) {
+      this.wiseNPC.setFlipX(px < this.wiseNPCPos.x);
+    }
 
     if (dist < 80 && !this.wiseDialogueShown) {
       this.showWiseDialogue();
@@ -1278,8 +1281,9 @@ class MainScene extends Phaser.Scene {
       if (vx < 0) this.playerBody.setFlipX(true);
       else if (vx > 0) this.playerBody.setFlipX(false);
     } else {
-      if (this.playerBody.anims.currentAnim?.key !== 'player_idle') {
-        this.playerBody.play('player_idle');
+      if (this.playerBody.anims.isPlaying) {
+        this.playerBody.stop();
+        this.playerBody.setTexture('white_idle', 0);
       }
     }
 
